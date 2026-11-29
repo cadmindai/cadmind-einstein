@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.30] - 2026-11-29
+
 ### Added
 
 - **The weight ramp**: weights move from equal among the launch cohort to the formula, linearly over 14 days after the lanes first open.
