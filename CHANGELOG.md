@@ -7,6 +7,11 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Docs and deploy examples name the live network: Bittensor mainnet (`finney`), subnet 42. The testnet row and the
+  "netuid to be announced" roadmap item are gone; the systemd, pm2 and Docker examples default to `finney` and 42.
+
 ## [0.6.28] - 2026-11-27
 
 The package version is 0.6.28 (spec version 628). Nothing in the scoring, the judge or the weights changed: this release carries the miner guide and the reference miner's prompt for the client's own 3D files to miners, whose auto-update follows release tags.

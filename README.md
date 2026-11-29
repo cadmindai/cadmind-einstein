@@ -73,24 +73,23 @@ Planned (no dates):
   weights through Bittensor's child-hotkey mechanism while independent validation matures.
 - **An open job queue**: opening client jobs to other staked validators, each routing, gating and scoring its share
   with the hosted Watt check.
-- **Mainnet**: registration on Bittensor mainnet (netuid to be announced).
 
 ## Networks
 
 | Network | `--subtensor.network` | Netuid |
 |---|---|---|
-| Mainnet (finney) | `finney` | TBA |
-| Testnet | `test` | published on the developer platform (below) |
+| Mainnet (finney) | `finney` | 42 |
 | Local chain | `local` or `ws://127.0.0.1:9944` | your local subnet's |
 
-Each live network's netuid, validator URL and validator SS58 hotkey (which miners need) are published on
-CADmind's developer platform: **[platform.cadmind.ai/docs/einstein-miners](https://platform.cadmind.ai/docs/einstein-miners#networks)**,
-section *Networks*. Below, `<NETUID>` stands for the netuid of the network you use.
+einstein runs on Bittensor mainnet as subnet 42. The validator URL and validator SS58 hotkey (which miners need) are
+published on CADmind's developer platform:
+**[platform.cadmind.ai/docs/einstein-miners](https://platform.cadmind.ai/docs/einstein-miners#networks)**, section
+*Networks*.
 
 ## Getting started on Bittensor
 
-Register a hotkey on the subnet (netuid in *Networks*). `btcli` comes with this package: `pip install -e .`
-installs bittensor 11, which ships its own `btcli` (use `.venv/bin/btcli`). Do **not** also install the separate
+Register a hotkey on subnet 42 (`finney`). `btcli` comes with this package: `pip install -e .` installs
+bittensor 11, which ships its own `btcli` (use `.venv/bin/btcli`). Do **not** also install the separate
 `bittensor-cli` package: it owns the same command and breaks it.
 
 **Validators** also need stake on their hotkey for a validator permit.
@@ -182,7 +181,7 @@ cadmind-einstein --state-dir ~/.local/share/cadmind-einstein \
     --keys-key-file ~/.config/cadmind-einstein/keys.key \
     --queue-key-file ~/.config/cadmind-einstein/queue.key \
     --wallet.name VALIDATOR_WALLET --wallet.hotkey VALIDATOR_HOTKEY_NAME \
-    --subtensor.network test --netuid <NETUID> \
+    --subtensor.network finney --netuid 42 \
     --dry-run-weights
 ```
 
@@ -287,7 +286,7 @@ See [`docs/MINER.md`](docs/MINER.md). In short:
 
 ```bash
 cadmind-einstein-miner --wallet.name MINER_WALLET --wallet.hotkey MINER_HOTKEY_NAME \
-    --subtensor.network test --netuid <NETUID> \
+    --subtensor.network finney --netuid 42 \
     --validator https://VALIDATOR_HOST --validator-hotkey VALIDATOR_SS58 \
     --platform https://platform.cadmind.ai --state ~/.local/share/cadmind-einstein-miner \
     --agent-key-file ~/.local/share/cadmind-einstein-miner/agent.key \
@@ -518,7 +517,7 @@ vector is sent again, or, before the first, equal shares per coldkey among admit
 **Audit it yourself:** download the reports and run
 
 ```bash
-cadmind-recompute hour-A.json ... hour-N.json --subtensor.network test --netuid <NETUID> \
+cadmind-recompute hour-A.json ... hour-N.json --subtensor.network finney --netuid 42 \
     --validator-hotkey VALIDATOR_SS58
 ```
 

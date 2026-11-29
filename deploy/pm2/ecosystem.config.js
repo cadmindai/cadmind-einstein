@@ -21,7 +21,7 @@ module.exports = {
         "--keys-key-file", `${HOME}/.config/cadmind-einstein/keys.key`,
         "--queue-key-file", `${HOME}/.config/cadmind-einstein/queue.key`,
         "--wallet.name", "VALIDATOR_WALLET", "--wallet.hotkey", "VALIDATOR_HOTKEY_NAME",
-        "--subtensor.network", "test", "--netuid", "NETUID",
+        "--subtensor.network", "finney", "--netuid", "42",
         "--trusted-proxy", "127.0.0.1",
         "--dry-run-weights",
       ],
@@ -34,7 +34,7 @@ module.exports = {
       interpreter: "none",
       args: [
         "--wallet.name", "MINER_WALLET", "--wallet.hotkey", "MINER_HOTKEY_NAME",
-        "--subtensor.network", "test", "--netuid", "NETUID",
+        "--subtensor.network", "finney", "--netuid", "42",
         "--validator", "https://VALIDATOR_HOST", "--validator-hotkey", "VALIDATOR_SS58",
         "--platform", "https://cadmind.ai",
         "--state", `${HOME}/.local/share/cadmind-einstein-miner`,

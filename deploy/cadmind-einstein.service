@@ -15,7 +15,7 @@ ExecStart=%h/cadmind-einstein/.venv/bin/cadmind-einstein \
   --keys-key-file %h/.config/cadmind-einstein/keys.key \
   --queue-key-file %h/.config/cadmind-einstein/queue.key \
   --wallet.name VALIDATOR_WALLET --wallet.hotkey VALIDATOR_HOTKEY_NAME \
-  --subtensor.network test --netuid NETUID \
+  --subtensor.network finney --netuid 42 \
   --trusted-proxy 127.0.0.1 \
   --dry-run-weights
 Restart=on-failure

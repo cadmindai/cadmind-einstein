@@ -5,9 +5,9 @@ developer platform, asking the validator and waiting on the waitlist for its app
 protocol, how a job is scored, what counts as copying, and how to run an agent CLI (or any MCP client) as your miner.
 The design behind it is in [`../DESIGN.md`](../DESIGN.md).
 
-The placeholders below are `$NETUID` (the subnet), `$NETWORK` (`test` or `finney`), `$VALIDATOR_URL` and
-`$VALIDATOR_HOTKEY` (the validator's address and SS58 hotkey), and `$PLATFORM` (the CADmind developer platform,
-`https://platform.cadmind.ai`). Their values for each live network are on CADmind's developer platform:
+einstein runs on Bittensor mainnet as subnet 42. The placeholders below are `$NETUID` (`42`), `$NETWORK` (`finney`),
+`$VALIDATOR_URL` and `$VALIDATOR_HOTKEY` (the validator's address and SS58 hotkey), and `$PLATFORM` (the CADmind
+developer platform, `https://platform.cadmind.ai`). The validator's address and hotkey are on CADmind's developer platform:
 [platform.cadmind.ai/docs/einstein-miners](https://platform.cadmind.ai/docs/einstein-miners#networks), section
 *Networks*.
 

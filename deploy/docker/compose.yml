@@ -45,7 +45,7 @@ services:
       - --wallet.path=/wallets
       - --wallet.name=${VALIDATOR_WALLET:?set VALIDATOR_WALLET}
       - --wallet.hotkey=${VALIDATOR_HOTKEY:?set VALIDATOR_HOTKEY}
-      - --subtensor.network=${NETWORK:-test}
+      - --subtensor.network=${NETWORK:-finney}
       - --netuid=${NETUID:?set NETUID}
       - --trusted-proxy=127.0.0.1
       # remove to set weights and commit reports on chain
@@ -66,7 +66,7 @@ services:
       - --wallet.path=/wallets
       - --wallet.name=${MINER_WALLET:?set MINER_WALLET}
       - --wallet.hotkey=${MINER_HOTKEY:?set MINER_HOTKEY}
-      - --subtensor.network=${NETWORK:-test}
+      - --subtensor.network=${NETWORK:-finney}
       - --netuid=${NETUID:?set NETUID}
       - --validator=${VALIDATOR_URL:?set VALIDATOR_URL}
       - --validator-hotkey=${VALIDATOR_SS58:?set VALIDATOR_SS58}

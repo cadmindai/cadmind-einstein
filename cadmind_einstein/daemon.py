@@ -4,7 +4,7 @@ from the clients' signals, hourly weights and hourly reports.
     python -m cadmind_einstein.daemon --state-dir DIR --token-file T \\
         --platform https://cadmind.ai --operator-key-file K \\
         [--keys-key-file M --queue-key-file Q] \\
-        --wallet.name v --wallet.hotkey h --subtensor.network test --netuid N [--dry-run-weights]
+        --wallet.name v --wallet.hotkey h --subtensor.network finney --netuid 42 [--dry-run-weights]
     # a local stack: a development key and a fixed metagraph (always a dry run)
     python -m cadmind_einstein.daemon --state-dir DIR --token-file T \\
         --platform http://127.0.0.1:PORT --operator-key-file K \\
