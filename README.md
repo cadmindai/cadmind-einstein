@@ -214,6 +214,12 @@ cadmind-einstein --state-dir ~/.local/share/cadmind-einstein \
   the other approved miners are served improvement jobs (delivered devices a judge scored low; only while the
   validator has a judge), the entry test is retired, and the launch rule is turned off with it
   ([`DESIGN.md`](DESIGN.md) section 14, [`docs/VALIDATOR.md`](docs/VALIDATOR.md#open-lanes-not-open-yet)).
+- **Weight ramp.** `--weight-ramp-days N` (default 14; 0: none), saved and kept like the switches above and changed
+  at runtime with `cadmind-einstein-operator weight-ramp [--days N] [--end] [--restart]`. The first opening of the
+  lanes under the launch rule starts it: each hourly vector is `(1 - p) * E + p * F`, E equal among the hotkeys the
+  launch rule weighted at the opening (frozen; still admitted and reachable), F the formula, `p` going from 0 to 1
+  over N days. The report publishes `ramp` and `cadmind-recompute` follows it ([`DESIGN.md`](DESIGN.md) section 14,
+  "The weight ramp").
 - `--gate-run-s` (1800) is the least budget of one validator guard run, and `--gate-run-max-s` (7200) the most: a
   design whose miner's own guard run on the same digest (Watt's trace in the fork) took longer gets 1.5 times that
   time. A run past its budget is stopped and run once more with the most, when it had less; otherwise, or when Watt
@@ -253,6 +259,7 @@ cadmind-einstein-operator ... revoke MINER_SS58 --reason "words the miner reads"
 cadmind-einstein-operator ... unblock MINER_SS58 --reason "why, for the log" [--readmit]
 cadmind-einstein-operator ... launch-equal on|off|status
 cadmind-einstein-operator ... lanes-open on|off|status
+cadmind-einstein-operator ... weight-ramp [--days N] [--end] [--restart]
 ```
 
 `pending` lists the requests (hotkey, coldkey, first and last ask, address, the miner's note, its `waitlist` place; `--state all` lists
@@ -450,7 +457,8 @@ Every answer on these routes is signed by the validator's hotkey (`X-Einstein-Va
 | `POST /v1/operator/revoke {hotkey, reason}` | stop taking its key, freeze its open job workspaces, drop its admission, reassign its job unscored |
 | `POST /v1/operator/unblock {hotkey, reason, readmit?}` | lift a wrong disable and its last strike; `readmit` restores a passed admission; the miner asks for its key again as usual |
 | `GET`/`POST /v1/operator/launch_equal {on}` | the launch rule's switch, read or set at runtime (`409` while the lanes are open) |
-| `GET`/`POST /v1/operator/lanes_open {on}` | the open lanes' switch (off by default), read or set at runtime: `{lanes_open, was, launch_equal}`; opening the lanes turns the launch rule off ([`DESIGN.md`](DESIGN.md) section 14) |
+| `GET`/`POST /v1/operator/lanes_open {on}` | the open lanes' switch (off by default), read or set at runtime: `{lanes_open, was, launch_equal}`; opening the lanes turns the launch rule off ([`DESIGN.md`](DESIGN.md) section 14) and, the first time, starts the weight ramp |
+| `GET`/`POST /v1/operator/weight_ramp {days?, end?, restart?}` | the weight ramp from equal weights to the formula: `{days, from_ms, ended_ms, cohort, p, ramping, lanes_open}`; `days` sets its length (0 to 365), `end` ends it now, `restart` (`409` while the lanes are open) forgets it so the next opening starts a new one |
 | `POST /v1/operator/release {job, reason}` | take a client job back from the miner working it; nobody scored |
 | `POST /v1/operator/void {job, reason}` | every rejection of the job counts for nothing: out of the records, weights and rejection counts |
 

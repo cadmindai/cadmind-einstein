@@ -8,6 +8,7 @@
     cadmind-einstein-operator ... unblock HOTKEY --reason "WHY, FOR THE LOG" [--readmit]
     cadmind-einstein-operator ... launch-equal on|off|status
     cadmind-einstein-operator ... lanes-open on|off|status
+    cadmind-einstein-operator ... weight-ramp [--days N] [--end] [--restart]
     cadmind-einstein-operator ... void JOB --reason "WHY, FOR THE LOG"
 
 ``pending`` lists the key requests (hotkey, coldkey, first and last ask, client address, the miner's
@@ -21,10 +22,13 @@ it is not keyed again: the miner asks as usual); ``launch-equal`` turns the laun
 weight per admitted hotkey) on or off at runtime, saved across restarts (unless ``--launch-equal``
 sets it; refused while the lanes are open); ``lanes-open`` opens or closes the lanes (DESIGN.md
 "Open lanes") at runtime, saved across restarts (unless ``--lanes-open`` sets it), and opening
-them turns the launch rule off; ``void`` makes every rejection of a job count for nothing (out
-of the miners' records, weights and rejection counts: a decline that was right). An approved
-miner still passes the entry test once before any job or weight, while the lanes are closed. The
-token file (the validator's ``--token-file``, mode 0600) is read, never printed.
+them turns the launch rule off (the first time, it starts the weight ramp); ``weight-ramp``
+reads the weight ramp (its length, start, frozen launch cohort, ``p``), ``--days`` sets its length,
+``--end`` ends it (the formula alone from the next vector on) and ``--restart`` (lanes closed only)
+forgets it so the next opening starts a new one; ``void`` makes every rejection of a job count for
+nothing (out of the miners' records, weights and rejection counts: a decline that was right). An
+approved miner still passes the entry test once before any job or weight, while the lanes are
+closed. The token file (the validator's ``--token-file``, mode 0600) is read, never printed.
 """
 
 from __future__ import annotations
@@ -123,6 +127,17 @@ def parser() -> argparse.ArgumentParser:
         "lanes-open", help="the open lanes: on, off, or status (on turns the launch rule off)"
     )
     p.add_argument("switch", choices=("on", "off", "status"))
+    p = sub.add_parser(
+        "weight-ramp",
+        help="the weight ramp from equal weights to the formula: its status, or set it",
+    )
+    p.add_argument("--days", type=float, default=None, help="its length in days (0: no ramp)")
+    p.add_argument("--end", action="store_true", help="end it now: the formula alone")
+    p.add_argument(
+        "--restart",
+        action="store_true",
+        help="forget it (lanes closed only): the next opening starts a new one",
+    )
     return ap
 
 
@@ -138,6 +153,20 @@ def main(argv: list[str] | None = None) -> int:
             code, out = call(a.validator, token, "GET", route)
         else:
             code, out = call(a.validator, token, "POST", route, {"on": a.switch == "on"})
+    elif a.command == "weight-ramp":
+        body: dict[str, Any] = {}
+        if a.days is not None:
+            body["days"] = a.days
+        if a.end:
+            body["end"] = True
+        if a.restart:
+            body["restart"] = True
+        route = "/v1/operator/weight_ramp"
+        code, out = (
+            call(a.validator, token, "POST", route, body)
+            if body
+            else call(a.validator, token, "GET", route)
+        )
     elif a.command == "unblock":
         code, out = call(
             a.validator,

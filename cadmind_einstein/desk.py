@@ -110,13 +110,17 @@ here; the miner may reject its device, which counts for nothing. A try that pass
 to the improvement book (:mod:`.improvement`), which votes on it beside the delivered version and
 offers only a result a level higher; the try's outcome is written when the platform answered
 (:meth:`Desk._improvement_outcome`). The entry test is retired while the lanes are open, the launch
-rule is off, and the weights are made over every eligible hotkey (:meth:`Desk.weighted`)."""
+rule is off, and the weights are made over every eligible hotkey (:meth:`Desk.weighted`). The first
+opening under the launch rule freezes the launch cohort and starts the weight ramp
+(:meth:`Desk.set_weight_ramp`, :func:`.scoring.ramped`): the vector moves from equal among that
+cohort to the formula over ``ramp_days``."""
 
 from __future__ import annotations
 
 import contextlib
 import json
 import logging
+import math
 import random
 import re
 import secrets
@@ -135,12 +139,15 @@ from .platform import JOB_CLOSE_UNSUPPORTED, SEED_NOT_FOUND, PlatformError, Role
 from .scoring import (
     CLIENT_SIGNALS,
     OFFER_SIGNALS,
+    RAMP_DAYS,
     THRESHOLD,
     TRIAL_EVERY,
     JobOutcome,
     Ledger,
     lane_of,
     outcome_of,
+    ramp_p,
+    ramp_record,
     rating_of,
     record_of,
 )
@@ -1082,6 +1089,21 @@ class Desk:
         router, the entry test and the weights' list are as before."""
         self.lanes_saved = False
         """whether the state held a lanes switch when this desk loaded it"""
+        self.ramp_days = RAMP_DAYS
+        """the weight ramp's length in days (DESIGN.md section 14, "The weight ramp"): set and
+        saved by the daemon's ``--weight-ramp-days`` or the operator's route
+        (:meth:`set_weight_ramp`), and kept across restarts otherwise; 0 makes the formula
+        apply at once"""
+        self.ramp_from_ms: int | None = None
+        """when the lanes first opened under the launch rule: the ramp's start (persisted). None:
+        no ramp was ever started (or the operator restarted it, lanes closed)"""
+        self.ramp_cohort: list[str] = []
+        """the hotkeys the launch rule weighted when the lanes opened, frozen: the only ones the
+        ramp's equal part is shared among (persisted)"""
+        self.ramp_ended_ms: int | None = None
+        """when the operator ended the ramp: the formula alone from then on (persisted)"""
+        self.ramp_saved = False
+        """whether the state held a ramp length when this desk loaded it"""
         self.trial_count = 0
         """with the lanes open: the client assignments made that were neither priority nor
         calibration; every :data:`.scoring.TRIAL_EVERY`-th goes to the longest wait (persisted)"""
@@ -1288,6 +1310,16 @@ class Desk:
         yield "meta", "watch", {"pairs": self.watch_pairs, "dropped": self.watch_dropped}
         yield "meta", "launch", {"launch_equal": self.launch_equal}
         yield "meta", "lanes", {"lanes_open": self.lanes_open}
+        yield (
+            "meta",
+            "ramp",
+            {
+                "days": self.ramp_days,
+                "from_ms": self.ramp_from_ms,
+                "cohort": self.ramp_cohort,
+                "ended_ms": self.ramp_ended_ms,
+            },
+        )
         yield "meta", "trial", {"trial_count": self.trial_count}
 
     def _persist(self) -> None:
@@ -1372,6 +1404,15 @@ class Desk:
             self.lanes_open = lanes.get("lanes_open") is True
         if self.lanes_open:
             self.launch_equal = False  # never both
+        ramp = self.store.get("meta", "ramp")
+        self.ramp_saved = ramp is not None
+        if ramp is not None:
+            self.ramp_days = max(0.0, float(ramp.get("days") or 0.0))
+            got = ramp.get("from_ms")
+            self.ramp_from_ms = None if got is None else int(got)
+            self.ramp_cohort = sorted({str(h) for h in ramp.get("cohort") or ()})
+            got = ramp.get("ended_ms")
+            self.ramp_ended_ms = None if got is None else int(got)
         self.trial_count = int((self.store.get("meta", "trial") or {}).get("trial_count") or 0)
         watch = self.store.get("meta", "watch") or {}
         self.watch_pairs = list(watch.get("pairs") or [])
@@ -2097,17 +2138,118 @@ class Desk:
         """Open or close the lanes (persisted). Opening them turns the launch rule off in the
         same act: the two are never on together. Answers the value before and after, and the
         launch rule's."""
+        started = ""
         with self._mut():
             was, self.lanes_open = self.lanes_open, bool(on)
             launch_was = self.launch_equal
+            if self.lanes_open and not was and self.ramp_from_ms is None and launch_was:
+                # the first opening under the launch rule starts the weight ramp from the
+                # launch rule's set, frozen (DESIGN.md section 14, "The weight ramp")
+                self.ramp_cohort = self._launch_set()
+                self.ramp_from_ms, self.ramp_ended_ms = self.now_ms(), None
+                started = (
+                    f"; weight ramp started: {len(self.ramp_cohort)} launch cohort hotkey(s), "
+                    f"{self.ramp_days:g} day(s) to the formula"
+                )
             if self.lanes_open:
                 self.launch_equal = False
         if was != self.lanes_open:
             self.log(
                 f"lanes {'OPEN' if self.lanes_open else 'closed'} (by {by})"
                 + ("; launch-equal turned off with it" if launch_was and self.lanes_open else "")
+                + started
             )
         return {"lanes_open": self.lanes_open, "was": was, "launch_equal": self.launch_equal}
+
+    def _launch_set(self) -> list[str]:
+        """Inside the lock: who the launch rule weights now -- the admitted, registered,
+        reachable hotkeys (not the owner's or the validator's), or with none reachable the
+        admitted ones (:func:`.scoring.vector`)."""
+        now = self.now_ms()
+        reg = set(self.registered())
+        adm = {
+            m.hotkey
+            for m in self.miners.values()
+            if m.admitted
+            and self.approved(m.hotkey)
+            and (m.hotkey in reg or not reg)  # before the first metagraph read: each hour checks
+            and m.hotkey not in self.excluded
+        }
+        live = {h for h in adm if now - self.miners[h].last_seen_ms <= 86_400_000}
+        return sorted(live or adm)
+
+    def weight_ramp(self) -> dict[str, Any]:
+        """The weight ramp as the operator reads it: its length, start, end, frozen cohort, how far
+        it is (``p``) and whether this hour's vector is blended (``ramping``)."""
+        now = self.now_ms()
+        with self._lock:
+            rec = self.ramp_for_report()
+            live = ramp_record(rec, now, lanes_open=self.lanes_open, hold=self.hold)
+            return {
+                "days": self.ramp_days,
+                "from_ms": self.ramp_from_ms,
+                "ended_ms": self.ramp_ended_ms,
+                "cohort": list(self.ramp_cohort),
+                "p": (
+                    None
+                    if self.ramp_from_ms is None
+                    else 1.0
+                    if self.ramp_ended_ms is not None
+                    else ramp_p(now, self.ramp_from_ms, self.ramp_days)
+                ),
+                "ramping": live is not None,
+                "lanes_open": self.lanes_open,
+            }
+
+    def ramp_for_report(self) -> dict[str, Any] | None:
+        """What the hourly report blends by (:meth:`.scoring.Ledger.report`): the ramp's start,
+        length and cohort, or None when no ramp was started or the operator ended it. The ledger
+        reads whether this hour is still inside it (the lanes open, not reached its end)."""
+        if self.ramp_from_ms is None or self.ramp_ended_ms is not None:
+            return None
+        return {"from_ms": self.ramp_from_ms, "days": self.ramp_days, "cohort": self.ramp_cohort}
+
+    def set_weight_ramp(
+        self,
+        *,
+        days: float | None = None,
+        end: bool = False,
+        restart: bool = False,
+        by: str = "operator",
+    ) -> dict[str, Any]:
+        """The operator's controls of the weight ramp (persisted): ``days`` sets its length (a
+        running ramp keeps its start, so ``p`` follows the new length; 0 ends it at once),
+        ``end`` ends a started ramp now (the formula alone from the next vector on), and
+        ``restart`` -- only while the lanes are closed -- forgets the ramp, so the next opening
+        under the launch rule starts a new one from the launch rule's set then. Answers
+        :meth:`weight_ramp`."""
+        if days is not None and (not math.isfinite(days) or days < 0 or days > 365):
+            raise DeskError("days is a number from 0 to 365", 400)
+        said: list[str] = []
+        with self._mut():
+            if restart:
+                if self.lanes_open:
+                    raise DeskError(
+                        "the lanes are open: the ramp restarts only while they are closed "
+                        "(close them, restart, open them again)",
+                        409,
+                        "lanes_open",
+                    )
+                if self.ramp_from_ms is not None:
+                    said.append("restarted: the next opening starts a new one")
+                self.ramp_from_ms, self.ramp_ended_ms, self.ramp_cohort = None, None, []
+            if days is not None and float(days) != self.ramp_days:
+                said.append(f"length {self.ramp_days:g} -> {float(days):g} day(s)")
+                self.ramp_days = float(days)
+            if end:
+                if self.ramp_from_ms is None:
+                    raise DeskError("no weight ramp was started", 409, "no_ramp")
+                if self.ramp_ended_ms is None:
+                    self.ramp_ended_ms = self.now_ms()
+                    said.append("ended: the formula alone from the next vector on")
+        if said:
+            self.log(f"weight ramp {'; '.join(said)} (by {by})")
+        return self.weight_ramp()
 
     def eligible(self) -> list[str]:
         """The hotkeys that may work once the lanes are open: approved, keyed, not blocked."""
@@ -2870,7 +3012,7 @@ class Desk:
         return not any(
             m.key_id
             and now - m.last_seen_ms <= PRODUCTION_SEEN_S * 1000
-            and m.hotkey in reg
+            and (m.hotkey in reg or not reg)  # before the first metagraph read: each hour checks
             and m.hotkey not in self.excluded
             and m.blocked_until_ms <= now
             and self.approved(m.hotkey)

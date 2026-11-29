@@ -631,6 +631,8 @@ class MinerStats:
             "rule": cur.get("rule", ""),
             "lanes_open": self._lanes_open(),
             "launch_equal": bool(getattr(self.desk, "launch_equal", False)),
+            # the weight ramp of the current vector: its start, length and how far (never who)
+            "ramp": cur.get("ramp"),
             "miners": rows,
             # the waitlist by UID and place only: no hotkey, note, address or coldkey
             "waitlist": waitlist,

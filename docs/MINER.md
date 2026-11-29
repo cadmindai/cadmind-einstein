@@ -698,6 +698,14 @@ nothing. Under the genesis rule two hotkeys of one coldkey share one share, and 
 miner that has delivered is seen. (`--genesis coldkey` and `--genesis hotkey` are other settings a validator can run;
 the report's `genesis` says which, and the default is the one above.)
 
+**When the lanes open, the weights move over 14 days, not at once.** From the hour the lanes open, each vector is
+`(1 - p) * E + p * F`: E is an equal share among the hotkeys the launch rule weighted at that moment (the launch
+cohort, frozen), F the history rule above, each summing to 1, and `p` goes linearly from 0 to 1 over 14 days. A
+cohort hotkey that is revoked, disabled, deregistered or not seen for 24 hours has no E share that hour; the others
+split it. **A hotkey approved after the opening is never in E**: it earns through F only, so on day 7 it gets half
+its formula share, and its full share from day 14. The report's `ramp` publishes `p`, the cohort and both parts,
+and its `rule` starts with `ramp at`; `cadmind-recompute` checks it. The routing of client jobs does not ramp.
+
 **Weight is never burned:** an hour with no jobs still pays miners from their last 7 days, and the vector is empty only
 when no miner is admitted at all. Under the history rule the hotkey with the largest weight gets 65535 in the vector
 and the others their proportion of it (at least 1). The chain normalises the vector, so your share is your entry over
@@ -920,7 +928,8 @@ already see are your `lane` and `rating` on `work` and in your stats.
 - **The entry test goes.** `POST /v1/miners/admission` answers `{"admitted": true, "retired": true, "lane",
   "rating"}` and makes no test. You still ask for your agent key and wait for approval (section 2).
 - **The launch rule goes off** with the opening: weights follow the dated points of every approved, keyed,
-  unblocked hotkey.
+  unblocked hotkey, reached over 14 days from equal weights among the hotkeys of the launch rule
+  ([Weights](#weights)); a hotkey approved after the opening earns through the dated points only.
 
 ### What each event is worth
 

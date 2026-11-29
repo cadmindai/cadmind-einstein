@@ -61,7 +61,10 @@ subnet's own fault failed); ``GET /v1/operator/launch_equal`` and ``POST
 /v1/operator/launch_equal {on}`` (the launch rule, on or off at runtime; 409 while the lanes are
 open); ``GET /v1/operator/lanes_open`` and ``POST /v1/operator/lanes_open {on}`` (the lanes, open
 or closed at runtime: ``{lanes_open, was, launch_equal}``; opening them turns the launch rule
-off); ``POST
+off and, the first time, starts the weight ramp); ``GET /v1/operator/weight_ramp`` and ``POST
+/v1/operator/weight_ramp {days?, end?, restart?}`` (the weight ramp: its length, start, end, frozen
+launch cohort and ``p``; ``days`` sets the length, ``end`` ends it, ``restart`` -- 409 while the
+lanes are open -- forgets it so the next opening starts a new one); ``POST
 /v1/operator/release {job, reason}`` (a client job taken back from the miner working it, nobody
 scored); ``POST /v1/operator/void {job, reason}`` (every rejection of a job counts for nothing: out
 of the records, weights and rejection counts). Jobs are not posted here:
@@ -130,6 +133,7 @@ BEARER = (
     "/v1/operator/admit",
     "/v1/operator/launch_equal",
     "/v1/operator/lanes_open",
+    "/v1/operator/weight_ramp",
     "/v1/operator/release",
     "/v1/operator/void",
 )
@@ -586,6 +590,8 @@ def serve(
                     self._send(
                         200, {"lanes_open": desk.lanes_open, "launch_equal": desk.launch_equal}
                     )
+                elif self.path == "/v1/operator/weight_ramp":
+                    self._send(200, desk.weight_ramp())
                 elif self.path == "/v1/capacity":
                     self._send(200, desk.capacity())
                 elif self.path.startswith("/v1/jobs/"):
@@ -768,6 +774,23 @@ def serve(
                         self._send(400, {"error": "on is true or false"})
                     else:
                         self._send(200, desk.set_lanes_open(on))
+                elif self.path == "/v1/operator/weight_ramp":
+                    days, end, restart = body.get("days"), body.get("end"), body.get("restart")
+                    if days is not None and (
+                        isinstance(days, bool) or not isinstance(days, (int, float))
+                    ):
+                        self._send(400, {"error": "days is a number from 0 to 365"})
+                    elif not all(x is None or isinstance(x, bool) for x in (end, restart)):
+                        self._send(400, {"error": "end and restart are true or false"})
+                    else:
+                        self._send(
+                            200,
+                            desk.set_weight_ramp(
+                                days=None if days is None else float(days),
+                                end=end is True,
+                                restart=restart is True,
+                            ),
+                        )
                 elif self.path == "/v1/operator/revoke":
                     hk = str(body.get("hotkey") or "")
                     self._send(200, desk.revoke(hk, str(body.get("reason") or "")))

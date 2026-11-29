@@ -302,7 +302,10 @@ They differ only on an improvement job (section 14). The table is `scoring.POINT
   test), history and the last vector ignored; with none reachable, equal among the admitted ones (never empty).
   Off, the rules below. The report records `launch_equal` and names the rule ("launch: equal among admitted
   miners"); `cadmind-recompute` follows the record (a report without it was made with the switch off). Opening
-  the lanes (section 14) turns it off, and it cannot be turned on while they are open.
+  the lanes (section 14) turns it off, and it cannot be turned on while they are open. The weights do not jump
+  when it goes off that way: the first opening under the launch rule starts the **weight ramp** (section 14,
+  "The weight ramp"), which moves the vector linearly, over 14 days by default, from equal weights among the
+  hotkeys the launch rule weighted at that moment to the rules below.
 - **Genesis** (no admitted miner has points in the window), `--genesis`:
   - `delivered` (default): equal weight **per coldkey** among admitted, registered, reachable miners that have
     delivered at least one scored client job, or had an improvement judged a level higher and taken as an offer
@@ -395,7 +398,8 @@ improvement the device and the judge's two levels) and signals (kind, stars, qua
 client is), every job's rating points (`s`) and weight points (`w`) and what decided them (`parts`), every dated
 change of the window (`changes`), each miner's `rating`, `weight`, `record` and `average`, the `lane` of every
 eligible hotkey, whether the lanes are open (`lanes_open`), the admitted and reachable miners, the rule used
-(history or genesis), the constants, the validator's stake share against `kappa`, and the vector.
+(history or genesis), the weight ramp while one runs (`ramp`, section 14; null otherwise), the constants, the
+validator's stake share against `kappa`, and the vector.
 
 - Reports are canonical JSON, public at `GET /v1/reports` and `GET /v1/reports/hour-N.json`.
 - Each report names the previous report's SHA-256, and the newest hash is committed on chain
@@ -689,7 +693,8 @@ three to four times a rubric 3 vote, about $1 on an Opus-class model).
 Everything in this section is built and ships **off**, behind the validator's saved switch `lanes_open`
 (`--lanes-open on|off`, `cadmind-einstein-operator lanes-open on|off`, `GET`/`POST /v1/operator/lanes_open`). With
 the switch off the validator works as sections 1 to 13 say; only the rating and the dated weight of section 5 are
-computed and published. Turning it on turns the launch rule off in the same act.
+computed and published. Turning it on turns the launch rule off in the same act, and the first time it is
+turned on under the launch rule it starts the weight ramp (below).
 
 **Why.** Entry by a fixed test and equal weights do not scale to many miners: a newcomer cannot show a better
 harness or a cheaper model without risking a client's job, and inference spent on tests serves no user. The lanes
@@ -709,7 +714,46 @@ serving them well.
   `{"admitted": true, "retired": true, "lane", "rating"}` for an approved, keyed hotkey and makes no test. Key
   approval stays as it is (section 2).
 - **Weights.** The vector is made over every approved, keyed, unblocked hotkey (the report still calls that list
-  `admitted`), by the dated weight, under the history rule.
+  `admitted`), by the dated weight, under the history rule, reached through the weight ramp below.
+
+### The weight ramp
+
+Opening the lanes retires the launch rule, and without more the vector would jump in one hour from equal weights to
+the dated weight. It moves instead, linearly, over **14 days**.
+
+- **Every hourly vector while ramping is `w = (1 - p) * E + p * F`**, E and F each normalised to sum 1 first, then
+  scaled as any vector (the largest entry 65535, each other its proportion, at least 1; a hotkey at 0 is left
+  out). `p = clamp((now - from_ms) / (days * 24 h), 0, 1)`.
+- **`from_ms`** is saved when the lanes first open **under the launch rule**. Closing and reopening the lanes
+  does not restart it; while they are closed there is no ramp and everything is as with the lanes closed (its
+  clock runs on). Opened without the launch rule on there was no equal vector to leave, and no ramp starts.
+- **E, the equal part, is the launch cohort only:** the hotkeys the launch rule weighted at the moment the lanes
+  opened (admitted, registered, reachable, not the owner's or the validator's; with none reachable, the admitted
+  ones), frozen and saved in the state. Each hour E is equal among the cohort members still in the list the
+  vector is made over (approved, keyed, not blocked), registered and reachable (seen in the last 24 hours). A
+  member that drops out loses its share and the others split it: weight is never burned. **A hotkey admitted
+  after the opening is never in E**: opening retires the entry test, so an E over everyone could be farmed with
+  extra hotkeys; a newcomer earns through F only, `p` times its formula share.
+- **F, the formula,** is the vector of section 5 unchanged (the dated weight, the genesis fallbacks, the owner's
+  and the validator's uids dropped). If F weights nobody -- it is empty, or it only sends the last vector again
+  (`kept`, which is a blend already) -- the vector is E. If no cohort member is reachable, the vector is F. Never
+  an empty vector.
+- **The operator** sets its length with `--weight-ramp-days N` (default 14; 0 is the formula at once, as before
+  the ramp), saved and kept across restarts like `lanes_open` (the flag sets and saves it; without it the saved
+  value is kept). At runtime `GET /v1/operator/weight_ramp` reads it (`days`, `from_ms`, `ended_ms`, `cohort`,
+  `p`, `ramping`, `lanes_open`) and `POST /v1/operator/weight_ramp {days?, end?, restart?}` changes it: `days`
+  sets the length (0 to 365; a running ramp keeps its start, so `p` follows the new length), `end` ends it now
+  (the formula alone from the next vector on), and `restart` -- refused (409) while the lanes are open --
+  forgets it, so the next opening under the launch rule starts a new ramp with the cohort of that moment.
+  `cadmind-einstein-operator weight-ramp [--days N] [--end] [--restart]` calls them.
+- **Audit.** Every hourly report publishes `ramp: {from_ms, days, p, cohort, equal, formula}` (`equal` and
+  `formula` are E and F by hotkey, each summing to 1), null when not ramping, and its `rule` names it
+  ("ramp at 21.4%: equal among the launch cohort, moving to the formula (history)"). `cadmind-recompute`
+  recomputes `p` from the report's `at_ms`, E from the published cohort and the report's admitted and reachable
+  lists, F by section 5, and the blend, and lists any difference; a report without `ramp` made none. The
+  public leaderboard (`GET /v1/stats/network`) shows `ramp: {from_ms, days, p}` of the current vector, never
+  the cohort list. A restart reads the ramp from the state, so the next vector is the same as without it.
+- **The router does not ramp.** Who gets client jobs is decided by the lanes at once, as above.
 
 ### The production router
 

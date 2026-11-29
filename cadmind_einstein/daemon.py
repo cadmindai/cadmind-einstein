@@ -46,7 +46,11 @@ router, the entry test and the list the weights are made over are as before, and
 and dated weight are only computed and published. On, client jobs go to the production lane by
 rating, improvement jobs are served to the other approved miners (only while the validator has a
 judge: no judge, no filter), the entry test is retired, and the launch rule is turned off with it
-(the two are never on together).
+(the two are never on together). ``--weight-ramp-days N`` (default 14, saved and kept the same way;
+``cadmind-einstein-operator weight-ramp`` at runtime): the first opening under the launch rule
+starts the weight ramp, the vector moving linearly from equal weights among the launch cohort (the
+hotkeys the launch rule weighted then, frozen) to the formula over N days; 0 applies the formula
+at once.
 
 Onboarding (``--key-approval``, default ``manual``): a registered hotkey's agent key request is
 recorded as pending until the operator approves it (``--pending-message-file``: what the miner reads
@@ -119,6 +123,7 @@ from .desk import (
     KEY_APPROVAL,
     AbusePolicy,
     Desk,
+    DeskError,
     SecondOpinion,
 )
 from .judge import BACKENDS as JUDGE_BACKENDS
@@ -259,6 +264,15 @@ def parser() -> argparse.ArgumentParser:
         help="the open lanes (client jobs to the production lane by rating, improvement jobs to"
         " the other approved miners, no entry test): sets and saves it; not given, the saved"
         " value is kept (off when none). On turns the launch rule off",
+    )
+    ap.add_argument(
+        "--weight-ramp-days",
+        type=float,
+        default=None,
+        help="the weight ramp's length: once the lanes open under the launch rule, the vector"
+        " moves linearly from equal weights among the launch cohort to the formula over this"
+        " many days (0: the formula at once). Sets and saves it; not given, the saved value is"
+        " kept (14 when none)",
     )
     ap.add_argument(
         "--pending-message-file",
@@ -441,6 +455,18 @@ def apply_launch_flag(desk: Desk, flag: str | None) -> str:
     return "saved" if desk.launch_saved else "default"
 
 
+def apply_ramp_flag(desk: Desk, days: float | None) -> str:
+    """The weight ramp's length at startup: ``--weight-ramp-days N`` sets and saves it; without
+    the flag the saved value is kept (14 days when none was ever saved). Answers its source."""
+    if days is not None:
+        try:
+            desk.set_weight_ramp(days=days, by="the --weight-ramp-days flag at startup")
+        except DeskError as e:
+            raise SystemExit(f"cadmind-einstein: --weight-ramp-days: {e}") from None
+        return "flag"
+    return "saved" if desk.ramp_saved else "default"
+
+
 def apply_lanes_flag(desk: Desk, flag: str | None) -> str:
     """The lanes switch at startup: ``--lanes-open on|off`` sets and saves it; without the flag
     the saved value is kept (closed when none was ever saved). Opening the lanes turns the launch
@@ -608,6 +634,7 @@ def main(argv: list[str] | None = None) -> int:
         sync_s=a.sync_s,
         **extra,
     )
+    ramp_source = apply_ramp_flag(desk, a.weight_ramp_days)
     lanes_source = apply_lanes_flag(desk, a.lanes_open)
     launch_flag = a.launch_equal
     if launch_flag == "on" and desk.lanes_open:
@@ -621,6 +648,13 @@ def main(argv: list[str] | None = None) -> int:
         + (" (brief from file)" if a.admission_brief_file else " (built-in brief)")
         + f"; launch-equal {'ON' if desk.launch_equal else 'off'} (source: {source})"
         + f"; lanes {'OPEN' if desk.lanes_open else 'closed'} (source: {lanes_source})"
+        + f"; weight ramp {desk.ramp_days:g} day(s) (source: {ramp_source})"
+        + (
+            ""
+            if desk.ramp_from_ms is None
+            else f", started at {desk.ramp_from_ms} ms, p {desk.weight_ramp()['p']:.3f}"
+            + (" (ended)" if desk.ramp_ended_ms is not None else "")
+        )
         + f"; burn when no miner: {'ON' if a.burn_when_empty else 'off'}"
         + (
             "; HOLD: burning every hour, no client job given out (entry tests go on)"
@@ -750,6 +784,7 @@ def main(argv: list[str] | None = None) -> int:
             hold=desk.hold,
             lanes_open=desk.lanes_open,
             eligible=desk.eligible(),
+            ramp=desk.ramp_for_report(),
         )
         desk.clear_watch(len(watch["copy_pairs"]))
         try:

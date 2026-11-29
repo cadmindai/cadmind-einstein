@@ -83,6 +83,11 @@ onboarded by hand -- whatever their history; off, the rules above. Each report r
 was on (``launch_equal``) and recompute follows that record. Opening the lanes (``lanes_open``)
 turns it off, and the list the daemon names is then every approved, keyed, unblocked hotkey.
 
+**The weight ramp** (:func:`ramped`): the first opening under the launch rule freezes the launch
+cohort and, for ``--weight-ramp-days`` (14), each vector is ``(1 - p) * E + p * F`` -- E equal
+among the cohort members still admitted and reachable, F the rules above -- with ``p`` linear from
+0 to 1. The report publishes ``ramp`` (null when not ramping) and recompute follows it.
+
 **The subnet owner's hotkey is never weighted** by these rules: weighting it burns miner
 emission. The one exception is the validator's opt-in burn mode (``--burn-when-empty``, in
 :mod:`.chain`): an hour whose vector is empty -- no admitted miner -- sends all weight to the
@@ -580,6 +585,103 @@ def vector(
     return [], "no admitted miner: nothing to weight"
 
 
+DAY_MS = 24 * HOUR_MS
+RAMP_DAYS = 14.0
+"""the weight ramp's default length (``--weight-ramp-days``): from equal weights among the launch
+cohort to the formula, linearly, from the moment the lanes open"""
+
+
+def ramp_p(now_ms: int, from_ms: int, days: float) -> float:
+    """How far the weight ramp is at ``now_ms``: 0 when it starts, 1 once ``days`` have passed
+    since ``from_ms`` (a ramp of 0 days is 1 at once)."""
+    if days <= 0:
+        return 1.0
+    return min(1.0, max(0.0, (int(now_ms) - int(from_ms)) / (float(days) * DAY_MS)))
+
+
+def _shares(w: Mapping[str, float]) -> dict[str, float]:
+    total = sum(w.values())
+    return {h: v / total for h, v in sorted(w.items())} if total > 0 else {}
+
+
+def ramped(
+    formula: list[tuple[int, int]],
+    formula_rule: str,
+    uid_by_hotkey: Mapping[str, int],
+    *,
+    p: float,
+    cohort: Iterable[str],
+    owner_hotkey: str,
+    admitted: Iterable[str],
+    reachable: Iterable[str],
+) -> tuple[list[tuple[int, int]], str, dict[str, float], dict[str, float]]:
+    """The weight ramp (DESIGN.md section 14, "The weight ramp"): ``w = (1 - p) * E + p * F``,
+    each part normalised to sum 1 first. Answers the vector, its rule, and the two parts by
+    hotkey (``equal``, ``formula``) as the report publishes them.
+
+    **E** is equal among the launch ``cohort`` (the hotkeys the launch rule weighted when the lanes
+    opened, frozen) still admitted, registered, not the owner's, and reachable: a member that
+    dropped out loses its share and the others split it. A hotkey admitted after the lanes opened
+    is never in E. **F** is the vector the rules of :func:`vector` made (``formula``,
+    ``formula_rule``). F weights nobody when it is empty or only sends the last vector again
+    (``kept``: that vector is a blend already): then the vector is E. E empty: the vector is F."""
+    hotkey_of = {u: h for h, u in uid_by_hotkey.items()}
+    f = _shares({hotkey_of[u]: float(v) for u, v in formula if u in hotkey_of and v > 0})
+    if formula_rule.startswith("kept:"):
+        f = {}
+    adm, live = set(admitted), set(reachable)
+    members = sorted(
+        h
+        for h in set(cohort)
+        if h in adm and h in live and h in uid_by_hotkey and h != owner_hotkey
+    )
+    e = {h: 1.0 / len(members) for h in members} if members else {}
+    pct = f"{100 * p:.1f}%"
+    if not e:
+        return (
+            list(formula),
+            f"ramp at {pct}: no launch cohort member reachable; {formula_rule}",
+            e,
+            f,
+        )
+    if not f:
+        return (
+            sorted((uid_by_hotkey[h], 65_535) for h in e),
+            f"ramp at {pct}: equal among the launch cohort ({formula_rule}: nobody by the formula)",
+            e,
+            f,
+        )
+    w = {h: (1.0 - p) * e.get(h, 0.0) + p * f.get(h, 0.0) for h in set(e) | set(f)}
+    w = {h: v for h, v in w.items() if v > 0}
+    top = max(w.values())
+    vec = sorted((uid_by_hotkey[h], max(1, round(65_535 * v / top))) for h, v in w.items())
+    return (
+        vec,
+        f"ramp at {pct}: equal among the launch cohort, moving to the formula ({formula_rule})",
+        e,
+        f,
+    )
+
+
+def ramp_record(
+    ramp: Mapping[str, Any] | None, now_ms: int, *, lanes_open: bool, hold: bool
+) -> dict[str, Any] | None:
+    """The ramp an hour runs under, or None: only while the lanes are open, not on hold, with a
+    ramp started (``from_ms``) of more than 0 days that has not reached its end."""
+    if not ramp or not lanes_open or hold or ramp.get("from_ms") is None:
+        return None
+    days = float(ramp.get("days") or 0.0)
+    p = ramp_p(now_ms, int(ramp["from_ms"]), days)
+    if p >= 1.0:
+        return None
+    return {
+        "from_ms": int(ramp["from_ms"]),
+        "days": days,
+        "p": p,
+        "cohort": sorted({str(h) for h in ramp.get("cohort") or ()}),
+    }
+
+
 def report_bytes(rep: Mapping[str, Any]) -> bytes:
     """A report's published bytes: canonical JSON (sorted keys, no spaces). Its SHA-256 is what
     goes on chain, and every report names the previous report's, so the newest commitment
@@ -822,6 +924,7 @@ class Ledger:
         hold: bool = False,
         lanes_open: bool = False,
         eligible: Iterable[str] = (),
+        ramp: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """The hour's report, written as its canonical bytes (``hour-N.json``) beside its SHA-256
         (``hour-N.sha256``), both atomically. ``chain`` (the block, our stake share, the weights
@@ -830,7 +933,10 @@ class Ledger:
         genesis rule, the admitted miners' coldkeys and the ``proven`` hotkeys are published:
         recompute reads them. ``admitted`` is the list the weights are made over (the admitted
         miners while the lanes are closed, every eligible one once they are open); ``eligible``
-        (approved, keyed, unblocked hotkeys) is who the report names a lane for."""
+        (approved, keyed, unblocked hotkeys) is who the report names a lane for. ``ramp`` (the
+        desk's weight ramp: ``from_ms``, ``days``, ``cohort``) blends the vector from equal
+        weights among the launch cohort to the formula while the lanes are open
+        (:func:`ramped`); the report publishes it (``ramp``, null when not ramping)."""
         with self._lock:
             window, weights, averages = self.snapshot(now_ms)
             jobs = self.reported(now_ms)
@@ -859,6 +965,7 @@ class Ledger:
             hold=hold,
             lanes_open=lanes_open,
             eligible=eligible,
+            ramp=ramp,
         )
 
     def _report(
@@ -885,6 +992,7 @@ class Ledger:
         hold: bool,
         lanes_open: bool,
         eligible: Iterable[str],
+        ramp: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         adm, reach = sorted(admitted), sorted(reachable)
         cold = {h: str((coldkeys or {}).get(h) or "") for h in adm}
@@ -903,6 +1011,19 @@ class Ledger:
             launch_equal=launch_equal,
             hold=hold,
         )
+        ramping = ramp_record(ramp, now_ms, lanes_open=lanes_open, hold=hold)
+        if ramping is not None:
+            vec, rule, equal, formula = ramped(
+                vec,
+                rule,
+                uid_by_hotkey,
+                p=ramping["p"],
+                cohort=ramping["cohort"],
+                owner_hotkey=owner_hotkey,
+                admitted=adm,
+                reachable=reach,
+            )
+            ramping.update(equal=equal, formula=formula)
         hotkey_of = {u: h for h, u in uid_by_hotkey.items()}
         by_hotkey = {hotkey_of[u]: w for u, w in vec if u in hotkey_of}
         rep = {
@@ -924,6 +1045,7 @@ class Ledger:
             "genesis": genesis,
             "launch_equal": bool(launch_equal),
             "hold": bool(hold),
+            "ramp": ramping,
             "coldkeys": cold,
             "proven": prov,
             "vector": [list(x) for x in vec],
@@ -948,7 +1070,13 @@ class Ledger:
             _atomic_write(self.report_dir / f"{name}.sha256", f"{sha}  {name}.json\n".encode())
         if self.store is not None:
             self.store.put("meta", "report_sha256", sha)
-        self.current = {"by_hotkey": by_hotkey, "rule": rule, "hour": rep["hour"]}
+        self.current = {
+            "by_hotkey": by_hotkey,
+            "rule": rule,
+            "hour": rep["hour"],
+            # what the public board shows of the ramp: never its cohort
+            "ramp": None if ramping is None else {k: ramping[k] for k in ("from_ms", "days", "p")},
+        }
         if self.store is not None:
             self.store.put("meta", "current_vector", self.current)
         if by_hotkey:
@@ -1044,6 +1172,39 @@ def recompute(report: Mapping[str, Any]) -> dict[str, Any]:
         launch_equal=report.get("launch_equal") is True,
         hold=report.get("hold") is True,
     )
+    # the weight ramp, as the report records it (a report without ``ramp`` made none)
+    published = report.get("ramp")
+    ramping = (
+        ramp_record(
+            published,
+            now,
+            lanes_open=report.get("lanes_open") is True,
+            hold=report.get("hold") is True,
+        )
+        if isinstance(published, Mapping)
+        else None
+    )
+    if isinstance(published, Mapping) and ramping is None:
+        differences.append({"ramp": True, "published": dict(published), "recomputed": None})
+    if ramping is not None and isinstance(published, Mapping):
+        vec, rule, equal, formula = ramped(
+            vec,
+            rule,
+            report["uids"],
+            p=ramping["p"],
+            cohort=ramping["cohort"],
+            owner_hotkey=report["owner"],
+            admitted=report["admitted"],
+            reachable=report["reachable"],
+        )
+        if abs(float(published.get("p") or 0.0) - ramping["p"]) > 1e-9:
+            differences.append(
+                {"ramp": "p", "published": published.get("p"), "recomputed": ramping["p"]}
+            )
+        differences += [{"ramp": "equal", **d} for d in _differs(published.get("equal"), equal)]
+        differences += [
+            {"ramp": "formula", **d} for d in _differs(published.get("formula"), formula)
+        ]
     same = [list(x) for x in vec] == [list(x) for x in report["vector"]]
     return {
         "vector": vec,

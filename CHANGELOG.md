@@ -7,6 +7,20 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The weight ramp**: weights move from equal among the launch cohort to the formula, linearly over 14 days after the lanes first open.
+  The first opening of the lanes under the launch rule freezes the launch cohort (the hotkeys the launch rule
+  weighted then) and starts a ramp: every hourly vector is `(1 - p) * E + p * F`, E equal among the cohort members
+  still admitted, registered and reachable, F the formula of section 5, each normalised to sum 1, and `p` linear
+  from 0 to 1 over the ramp's days. A hotkey admitted after the opening is never in E. If F weights nobody the
+  vector is E. `--weight-ramp-days N` (default 14, 0: the formula at once) is saved and kept like `lanes_open`;
+  `GET`/`POST /v1/operator/weight_ramp {days?, end?, restart?}` and `cadmind-einstein-operator weight-ramp` read
+  and set it. Closing and reopening the lanes does not restart it; `restart` (lanes closed only) does.
+- Every hourly report publishes `ramp: {from_ms, days, p, cohort, equal, formula}` (null when not ramping) and
+  its `rule` names it; `cadmind-recompute` recomputes `p`, both parts and the blend from the report. The public
+  leaderboard (`GET /v1/stats/network`) carries `ramp: {from_ms, days, p}` of the current vector (no hotkeys).
+
 ## [0.6.29] - 2026-11-29
 
 The package version is 0.6.29 (spec version 629). Nothing in the scoring, the judge or the weights changed: this release carries the reference miner's prompt and the miner guide for change requests to sub-projects to miners, whose auto-update follows release tags.
