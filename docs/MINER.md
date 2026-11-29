@@ -441,7 +441,7 @@ what follows is what a miner must do.
   `spec/subprojects.toml` with a `digest`, the parts imported under `subprojects/<id>/`), every imported part stays
   imported at its digest. Never remove a record's `digest` or `from` to make a check pass: the platform refuses
   that delivery (`parts_dropped`, section 5). When a part truly breaks one of this project's checks with the part
-  imported, write **one change request** on that part's record and keep every other part imported:
+  imported, write a **change request** on that part's record and keep every other part imported:
 
   ```toml
   [subproject.drive_unit.change]
@@ -450,8 +450,13 @@ what follows is what a miner must do.
   proposal = "a motor of at least 0.9 N m stall torque"      # what the part should change
   ```
 
-  The platform re-runs that check with the part imported at its digest; if it passes, the request is refused
-  (`change_unfounded`). An accepted request ends the round waiting for the client to accept a change of that part.
+  One request per part. When several parts are each at fault, each gets its own request on its own record; a part
+  is never asked two things in one round. The platform re-runs each request's check with only that part imported at
+  its digest; if one passes, the delivery is refused (`change_unfounded`), so ask a change only of a part your
+  numbers show at fault. An accepted request ends the round waiting for the client to accept a change of that part,
+  and each accepted request is a revision round of its part. Never get round a part's fault by holding the part with
+  an `Assumed` hold or by accepting it in a decision: change your own side (your screw, your hole, your support) or
+  ask the part to change.
   Otherwise, when the parts cannot be assembled, reject the job (`not-capable`) and say why.
 - **Find the real geometry of what the device fits, before you build.** For a device that must fit a named product,
   look in this order: the maker's drawing or CAD (Apple publishes dimensioned drawings of its devices; board makers

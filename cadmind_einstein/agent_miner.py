@@ -333,11 +333,16 @@ each sub-device's job when they want, and a later round assembles them. \
 An ASSEMBLY round (spec/subprojects.toml records with a `digest`, the built parts imported under \
 subprojects/<id>/) keeps every imported part: never remove a record's `digest` or `from` to make a \
 check pass; the platform refuses such a delivery (parts_dropped) and the job goes to another \
-miner. When a part truly breaks one of this project's checks with the part imported, write ONE \
+miner. When a part truly breaks one of this project's checks with the part imported, write a \
 change request on that part's record ([subproject.<id>.change] with `test` = the failing check, \
 `measured` = its numbers with the part imported, `proposal` = what the part should change), keep \
-every other part imported, and deliver (DONE); the platform re-runs that check with the part \
-imported and refuses a request it does not reproduce (change_unfounded). A part is rebuilt only \
+every other part imported, and deliver (DONE). One request per part: when several parts are each \
+at fault, each gets its own request on its own record, never two on one part. The platform \
+re-runs each request's check with only that part imported and refuses the delivery when one does \
+not reproduce (change_unfounded), so ask a change only of a part your numbers show at fault. \
+Never get round a part's fault by holding the part with an Assumed hold or by accepting it in a \
+decision: change your own side (your screw, your hole, your support) or ask the part to change. \
+A part is rebuilt only \
 when it fails its record's contract (watt status: contract_verdict stale); never add revision \
 notes to a part's brief: what it must meet goes in its contract, what it should change in the \
 change request's proposal. brief/answers-<date>-<HHMMSS>.toml (the newest holds) lists every \
