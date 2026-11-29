@@ -7,8 +7,15 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.29] - 2026-11-29
+
+The package version is 0.6.29 (spec version 629). Nothing in the scoring, the judge or the weights changed: this release carries the reference miner's prompt and the miner guide for change requests to sub-projects to miners, whose auto-update follows release tags.
+
 ### Changed
 
+- **One change request per part.** An assembly may now ask a change of several of its parts in one round, one request
+  each, never two on the same part; each is checked with only that part imported. A part's fault is never got round
+  with an Assumed hold or a decision that accepts it. The reference miner's prompt and the miner guide say so.
 - Docs and deploy examples name the live network: Bittensor mainnet (`finney`), subnet 42. The testnet row and the
   "netuid to be announced" roadmap item are gone; the systemd, pm2 and Docker examples default to `finney` and 42.
 
