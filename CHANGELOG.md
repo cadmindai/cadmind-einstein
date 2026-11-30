@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.31] - 2026-11-30
+
 ### Changed
 
 - **An honest miss on an improvement try no longer lowers the rating.** An improvement try that ends
