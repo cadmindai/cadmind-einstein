@@ -7,6 +7,17 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **An honest miss on an improvement try no longer lowers the rating.** An improvement try that ends
+  `improvement_failed` because it was not judged a level higher, failed the Watt gate or timed out is left out of
+  the rating's sum and count (`scoring.HONEST_MISSES`, `scoring.rated`). A copy and a try the platform refused
+  still count at 0, as does a client job that was not delivered. Weight points are unchanged (a failed try is
+  worth 0 either way), and there is no limit on tries. Reports publish the excluded kinds in
+  `constants.rating.uncounted_improvement_failures`; `cadmind-recompute` reads a report without them as before
+  (every failed try counted), so older reports still recompute exactly. The stats pages' `rating.counted` follows
+  the same rule.
+
 ## [0.6.30] - 2026-11-29
 
 ### Added

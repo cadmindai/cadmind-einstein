@@ -31,6 +31,7 @@ from cadmind_einstein.scoring import (
     lane_of,
     outcome_of,
     points,
+    rated,
     rating,
     rating_of,
     recompute,
@@ -95,7 +96,15 @@ class TestTheTable(unittest.TestCase):
     def test_the_constants_are_the_published_ones(self) -> None:
         self.assertEqual((WINDOW_H, PAD_JOBS, THRESHOLD, OUTCOME_KEEP_H), (168, 10, 0.4, 4320))
         self.assertEqual(CONSTANTS["points"]["improvement_pending"], [0.5, 0.25])
-        self.assertEqual(CONSTANTS["rating"], {"pad_jobs": 10, "pad_points": 0.0, "threshold": 0.4})
+        self.assertEqual(
+            CONSTANTS["rating"],
+            {
+                "pad_jobs": 10,
+                "pad_points": 0.0,
+                "threshold": 0.4,
+                "uncounted_improvement_failures": ["not_better", "gate", "timeout"],
+            },
+        )
         self.assertEqual(CONSTANTS["router"], {"trial_every": 5, "record_jobs": 10})
         self.assertEqual((CONSTANTS["window_h"], CONSTANTS["keep_h"]), (168, 4320))
         self.assertEqual(
@@ -336,6 +345,42 @@ class TestRatingAndWeight(unittest.TestCase):
         self.assertEqual(weight(jobs, NOW), {A: 2.5})
         self.assertEqual(record(jobs, NOW), {})  # the old record reads client jobs only
 
+    def test_an_honest_miss_on_an_improvement_is_not_rated(self) -> None:
+        # 8 judged improvements (0.5 each) and any number of honest misses: 4 points over 10
+        tries = [improvement(f"t{i}", A, NOW - i) for i in range(8)]
+        for n, kind in enumerate(("not_better", "gate", "timeout") * 7):
+            tries.append(improvement(f"m{n}", A, NOW - 100 - n, kind=kind))
+        jobs = score_all(tries)
+        self.assertEqual(rating(jobs, NOW), {A: 0.4})
+        self.assertEqual(lane_of(rating_of(rating(jobs, NOW), A)), "production")
+        # the misses are still published, still 0 and 0, still in the weight's window
+        miss = next(o for o in jobs if o.job == "m0")
+        self.assertEqual((miss.s, miss.w, miss.parts["event"]), (0.0, 0.0, "improvement_failed"))
+        self.assertFalse(rated(miss, NOW))
+        self.assertEqual(weight(jobs, NOW), {A: 2.0})
+        # honest misses alone rate nothing: the miner is not in the answer, i.e. 0
+        self.assertEqual(rating(score_all(tries[8:]), NOW), {})
+        # under the rule of before (a report without the list), every failed try counted
+        self.assertEqual(rating(jobs, NOW, uncounted=()), {A: round(4 / 29, 6)})
+
+    def test_a_copy_or_a_refused_try_still_pulls_the_rating_down(self) -> None:
+        tries = [improvement(f"t{i}", A, NOW - i) for i in range(8)]
+        for kind in ("copy", "refused"):
+            jobs = score_all([*tries, improvement("x", A, NOW - 50, kind=kind)])
+            self.assertEqual(rating(jobs, NOW), {A: round(4 / 10, 6)})  # 9 jobs, padded to 10
+            more = [improvement(f"{kind}{i}", A, NOW - 50 - i, kind=kind) for i in range(4)]
+            jobs = score_all([*tries, *more])
+            self.assertEqual(rating(jobs, NOW), {A: round(4 / 12, 6)})
+            self.assertEqual(lane_of(rating_of(rating(jobs, NOW), A)), "improvement")
+
+    def test_a_production_failure_still_counts(self) -> None:
+        jobs = [production(f"j{i}", A, NOW - i) for i in range(8)]
+        for kind in ("gate", "timeout", "reject", "copy"):
+            out = score_all(
+                [*jobs, *(failed(f"{kind}{i}", A, NOW - 50 - i, kind) for i in range(4))]
+            )
+            self.assertEqual(rating(out, NOW), {A: round(4 / 12, 6)})
+
     def test_the_weight_reads_the_changes_dated_in_the_window(self) -> None:
         late = production("late", A, NOW - 30 * DAY, sig("download", NOW - 2 * DAY))
         gone = production("gone", B, NOW - 30 * DAY)
@@ -476,6 +521,20 @@ class TestTheReport(unittest.TestCase):
             )
             self.assertEqual((out["rating"], out["weight"]), (rep["rating"], rep["weight"]))
             self.assertTrue(audit([path])["ok"])
+
+    def test_a_report_of_before_the_rule_recomputes_as_it_was_made(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            ledger = self.ledger(d)
+            for i in range(12):  # past the padding, so counting them changes C's rating
+                ledger.add(improvement(f"miss{i}", C, NOW - DAY - i, kind="not_better"))
+            self.report(ledger)
+            rep = json.loads(next(Path(d).glob("hour-*.json")).read_text())
+        out = recompute(rep)
+        self.assertTrue(out["matches_published"])
+        self.assertEqual(out["rating"][C], 0.05)  # t2's 0.5 over 10: the misses are not rated
+        # the same report as one made before the rule: no list, every failed try counted
+        del rep["constants"]["rating"]["uncounted_improvement_failures"]
+        self.assertEqual(recompute(rep)["rating"][C], round(0.5 / 13, 6))
 
     def test_recompute_lists_what_differs(self) -> None:
         with tempfile.TemporaryDirectory() as d:

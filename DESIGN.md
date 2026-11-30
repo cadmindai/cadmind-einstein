@@ -277,7 +277,12 @@ They differ only on an improvement job (section 14). The table is `scoring.POINT
   the last **7 days**, whatever the age of the job they are about, and never below zero. So a download three weeks
   after a delivery pays 0.5 in the week it arrives, and a late 1-star rating takes its points away the same way.
 - A miner's **rating** is the rating points of its jobs that **ended** in the last 7 days, at their current value,
-  over the number of those jobs, a miner with fewer than 10 jobs read as having 10 (the missing ones 0). At or
+  over the number of those jobs, a miner with fewer than 10 jobs read as having 10 (the missing ones 0). An
+  **honest miss on an improvement try** -- not judged a level higher, a failed Watt gate, a timeout -- is not one of
+  those jobs: it is left out of the sum and of the count, so trying to improve a device never lowers a rating. A
+  copy and a try the platform refused for what the builder did still count at 0, and so does a client job that was
+  not delivered. The reports publish the excluded kinds (`constants.rating.uncounted_improvement_failures`); a
+  report without them is recomputed as every failed try counting. At or
   above **0.4** the rating puts a miner in the production lane, below it in the improvement lane (section 14). A
   reaction to a job older than 7 days therefore changes the pay and not the rating. While the lanes are closed
   the rating is computed and published, and decides nothing.
@@ -784,7 +789,7 @@ the dated weight. It moves instead, linearly, over **14 days**.
   serves improvement jobs only while it has a judge: no judge, no filter. They run on spare places only.
 - **Reject.** `POST /v1/jobs/reject` on an improvement job rejects the device: the miner is never served that
   device again, nothing is counted, and it is free at once. Without limit, and **only before the job is
-  accepted** (`409 improvement_accepted` after): an accepted try ends with a result or a failure, which counts 0,
+  accepted** (`409 improvement_accepted` after): an accepted try ends with a result or a failure, worth 0 weight points,
   so a rejection is never a way round a failed try.
 - **Not accepted in time:** released with no outcome and no rejection; the miner is served nothing for 10 minutes.
 - **The filter.** The result passes the Watt gate as any job (the validator's own guard draw) and the copy check
@@ -795,6 +800,11 @@ the dated weight. It moves instead, linearly, over **14 days**.
   level higher, a failed gate, a timeout, a copy or a workspace the platform refuses is `improvement_failed`; an
   offer the platform could not take for a reason that is not the miner's (the device left the lane, another offer
   is pending) makes no outcome at all.
+- **A failed try and the rating.** `improvement_failed` is worth 0 weight points whatever the reason. For the
+  rating, an honest miss (not a level higher, a failed gate, a timeout) is not counted at all, so a miner can keep
+  trying without its rating falling; a copy or a refused workspace counts as a job at 0. There is no daily limit
+  on tries: a try holds the miner's one place for up to the deadline, and only a judged improvement raises the
+  rating.
 - **The client's answer** arrives as a dated signal with the try's id (`POST /v1/signals`): `accepted`,
   `try_again`, `not_interested`, or `withdrawn` (the platform's: the client delivered a newer version or deleted
   the project). The first is final. Once accepted, the stars and refunds of the accepted version come with the same

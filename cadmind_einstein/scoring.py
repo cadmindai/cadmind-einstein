@@ -47,7 +47,14 @@ moved its points. Nothing is stored apart from the facts and the signals.
 **Rating** (:func:`rating`): the rating points of the miner's jobs that ended in the last 7 days,
 over the number of those jobs, a miner with fewer than :data:`PAD_JOBS` jobs read as having that
 many (the missing ones 0). At or above :data:`THRESHOLD` a miner is in the production lane
-(:func:`lane_of`).
+(:func:`lane_of`). **An honest miss on an improvement try is not one of those jobs**
+(:data:`HONEST_MISSES`, :func:`rated`): a try the judge did not put a level higher, one that
+failed the Watt gate, or one that timed out is left out of the rating's numerator and its
+denominator, so trying to improve a device never lowers a miner's rating. A copy and a try the
+platform refused for what the builder did still count, at 0; a production job that failed still
+counts, at 0. Weight is not affected (a failed try is worth 0 weight points either way). A report
+published before this rule carries no ``uncounted_improvement_failures`` in its constants and is
+recomputed as it was made.
 
 **Weights, every hour, never burned.** A miner's **weight** (:func:`weight`) is the sum of the
 weight-point changes dated in the last 7 days, whatever the age of the job they are about, never
@@ -151,14 +158,20 @@ POINTS: dict[str, tuple[float, float]] = {
     "improvement_failed": (0.0, 0.0),
     "void": (0.0, 0.0),
 }
+HONEST_MISSES = ("not_better", "gate", "timeout")
+"""the kinds of a failed improvement try left out of the rating (:func:`rated`): not judged a level
+higher, failed the Watt gate, timed out. Not ``copy`` nor ``refused`` (the copy check, the platform
+refusing the try for what the builder did): those count at 0."""
+
 """event -> (rating points, weight points). Production: ``delivered`` (passed, the client silent),
 ``approved`` (downloaded, or its latest stars 3-5), ``disapproved`` (its latest stars 1-2, or a
 quality refund), ``failed`` (an attempt that did not deliver). Improvement: ``improvement_pending``
 (judged a level higher, its offer pending), ``improvement_accepted``, ``improvement_try_again``,
 ``improvement_not_interested`` and ``improvement_withdrawn`` (both keep the pending value),
 ``improvement_disapproved`` (accepted, then rated 1-2 stars or refunded for its quality),
-``improvement_failed`` (the gate, a timeout, a copy, a refusal, not a level higher). ``void``: not
-counted as a job at all."""
+``improvement_failed`` (the gate, a timeout, a copy, a refusal, not a level higher; the first,
+second and last are left out of the rating, :data:`HONEST_MISSES`). ``void``: not counted as a job
+at all."""
 LANES = ("production", "improvement")
 OFFER_SIGNALS = ("accepted", "try_again", "not_interested", "withdrawn")
 """a client's (or the platform's) answer to an improvement offer: the first one is final"""
@@ -388,15 +401,27 @@ def _touched(o: JobOutcome, since_ms: int) -> bool:
     return any(int(x.get("at_ms") or 0) >= since_ms for x in o.signals or ())
 
 
-def rating(jobs: Iterable[JobOutcome], now_ms: int) -> dict[str, float]:
-    """Each miner's rating: the rating points of its counted jobs (:func:`counts`) at their
-    current value, over their number, a miner with fewer than :data:`PAD_JOBS` read as having that
-    many (the missing ones :data:`PAD_POINTS`). A miner with no counted job is not in the answer:
-    its rating is 0 (:func:`rating_of`)."""
+def rated(o: JobOutcome, now_ms: int, uncounted: Iterable[str] = HONEST_MISSES) -> bool:
+    """Whether ``o`` is one of its miner's jobs for the rating now: counted (:func:`counts`) and
+    not an improvement try that failed with a kind in ``uncounted`` (:data:`HONEST_MISSES`; empty
+    for a report made before the rule, which counted every failed try)."""
+    if not counts(o, now_ms):
+        return False
+    return not (o.lane == "improvement" and not o.passed and o.kind in tuple(uncounted))
+
+
+def rating(
+    jobs: Iterable[JobOutcome], now_ms: int, *, uncounted: Iterable[str] = HONEST_MISSES
+) -> dict[str, float]:
+    """Each miner's rating: the rating points of its rated jobs (:func:`rated`: counted, and not an
+    honest miss on an improvement try) at their current value, over their number, a miner with
+    fewer than :data:`PAD_JOBS` read as having that many (the missing ones :data:`PAD_POINTS`). A
+    miner with no rated job is not in the answer: its rating is 0 (:func:`rating_of`)."""
+    uncounted = tuple(uncounted)
     total: dict[str, float] = defaultdict(float)
     count: dict[str, int] = defaultdict(int)
     for o in jobs:
-        if counts(o, now_ms):
+        if rated(o, now_ms, uncounted):
             total[o.hotkey] += o.s
             count[o.hotkey] += 1
     return {
@@ -481,7 +506,12 @@ CONSTANTS = {
     "window_h": WINDOW_H,
     "keep_h": OUTCOME_KEEP_H,
     "points": {event: list(value) for event, value in POINTS.items()},
-    "rating": {"pad_jobs": PAD_JOBS, "pad_points": PAD_POINTS, "threshold": THRESHOLD},
+    "rating": {
+        "pad_jobs": PAD_JOBS,
+        "pad_points": PAD_POINTS,
+        "threshold": THRESHOLD,
+        "uncounted_improvement_failures": list(HONEST_MISSES),
+    },
     "router": {"trial_every": TRIAL_EVERY, "record_jobs": RECORD_JOBS},
 }
 """the rule's numbers, published in every report"""
@@ -1142,7 +1172,9 @@ def recompute(report: Mapping[str, Any]) -> dict[str, Any]:
                 }
             )
     weights = weight(jobs, now)
-    ratings = rating(jobs, now)
+    # a report made before honest misses left the rating carries no list: every failed try counted
+    rating_rule = (report.get("constants") or {}).get("rating") or {}
+    ratings = rating(jobs, now, uncounted=rating_rule.get("uncounted_improvement_failures") or ())
     changes = sorted(
         (c for o in jobs for c in changes_of(o) if _dated(c, now)),
         key=lambda c: (c["at_ms"], c["id"]),

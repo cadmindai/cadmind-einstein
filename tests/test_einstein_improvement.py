@@ -511,7 +511,8 @@ class TestTheGate(Rig):
             (o.kind, o.lane, o.device, o.s, o.w), ("gate", "improvement", "dev-1", 0, 0)
         )
         self.assertEqual(o.parts, {"failed": "gate", "event": "improvement_failed"})
-        self.assertEqual(self.ledger.ratings(self.desk.now_ms())[A], 0.0)
+        # an honest miss is not rated: the try alone gives A no rated job (rating 0)
+        self.assertNotIn(A, self.ledger.ratings(self.desk.now_ms()))
         self.assertEqual(self.drain(), ["reported"])
         (rep,) = self.p.results[tid]
         self.assertEqual((rep["outcome"], rep["score"], rep["base_score"]), ("failed", None, None))
@@ -868,20 +869,13 @@ class TestStats(Rig):
         r = d["rating"]
         self.assertEqual(
             (r["value"], r["threshold"], r["distance"], r["counted"], r["padded"]),
-            (0.1, 0.4, -0.3, 2, 8),
+            (0.1, 0.4, -0.3, 1, 9),
         )
+        # the try that failed the gate is an honest miss: not one of the rated jobs
+        self.assertEqual(self.outcome_of(failed).parts["event"], "improvement_failed")
         self.assertEqual(
             r["jobs"],
             [
-                {
-                    "job": failed,
-                    "ended_ms": self.outcome_of(failed).ended_ms,
-                    "lane": "improvement",
-                    "kind": "gate",
-                    "event": "improvement_failed",
-                    "s": 0.0,
-                    "w": 0.0,
-                },
                 {
                     "job": tid,
                     "ended_ms": self.outcome_of(tid).ended_ms,

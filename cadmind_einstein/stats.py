@@ -45,8 +45,8 @@ from .scoring import (
     THRESHOLD,
     WINDOW_H,
     JobOutcome,
-    counts,
     lane_of,
+    rated,
     rating_of,
 )
 
@@ -106,13 +106,16 @@ FORMULA = {
         " level above the delivered version, its offer pending: 0.5 and 0.25; the client accepts"
         " it: 1 and 1 (then rated 1-2 stars or refunded for its quality: 0 and 0); the client"
         " answers try again: 0 and 0; not interested, or the offer withdrawn: it keeps 0.5 and"
-        " 0.25; a try that failed (the gate, a timeout, a copy, not a level higher): 0 and 0. A"
-        " device you reject, before accepting its job, is not counted at all."
+        " 0.25; a try that failed: 0 weight points, and for the rating it depends why (see"
+        " rating). A device you reject, before accepting its job, is not counted at all."
     ),
     "rating": (
         "rating = the rating points of your jobs that ended in the last 7 days / their number,"
-        " fewer than 10 jobs counted as 10 (the missing ones 0). At or above the threshold you"
-        " are in the production lane; below it, in the improvement lane"
+        " fewer than 10 jobs counted as 10 (the missing ones 0). An improvement try that was not"
+        " judged a level higher, failed the gate or timed out is not one of those jobs, so trying"
+        " never lowers your rating; a copy, a try the platform refused, and a client job that"
+        " was not delivered count at 0. At or above the threshold you are in the production lane;"
+        " below it, in the improvement lane"
     ),
     "weight": (
         "weight = the sum of your weight-point changes dated in the last 7 days, whatever the"
@@ -430,7 +433,7 @@ class MinerStats:
             return max(0, count - int(seen.get(name, 0)))
 
         mine = sorted((o for o in window if o.hotkey == hk), key=lambda o: -o.ended_ms)
-        counted = [o for o in mine if counts(o, now)]
+        counted = [o for o in mine if rated(o, now)]
         value = rating_of(ratings, hk)
         book = getattr(d, "improvement_book", None)
         since = now - WINDOW_H * HOUR_MS
