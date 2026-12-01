@@ -802,7 +802,14 @@ the dated weight. It moves instead, linearly, over **14 days**.
   is pending) makes no outcome at all.
 - **A failed try and the rating.** `improvement_failed` is worth 0 weight points whatever the reason. For the
   rating, an honest miss (not a level higher, a failed gate, a timeout) is not counted at all, so a miner can keep
-  trying without its rating falling; a copy or a refused workspace counts as a job at 0. There is no daily limit
+  trying without its rating falling; a copy or a refused workspace counts as a job at 0.
+- **A repeat-served device.** An honest miss on a device the same hotkey had already tried (an earlier try of that
+  hotkey on the same `device`, any outcome) is `improvement_repeat_miss`: 0.25 weight points, and still not counted
+  in the rating. Being served a device again is the network's choice, not the miner's. The first try on a device
+  never earns it; a repeat that passes scores as any pass; a copy, a refused workspace or a reject never earns it.
+  The fact is recorded with the outcome (`repeat`) when the ledger adds it, from the tries the ledger holds, and
+  published with it, so a report recomputes to the same points; an outcome recorded before the rule is marked from
+  the ledger it is in when the validator starts. There is no daily limit
   on tries: a try holds the miner's one place for up to the deadline, and only a judged improvement raises the
   rating.
 - **The client's answer** arrives as a dated signal with the try's id (`POST /v1/signals`): `accepted`,

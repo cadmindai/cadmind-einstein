@@ -96,6 +96,7 @@ class TestTheTable(unittest.TestCase):
     def test_the_constants_are_the_published_ones(self) -> None:
         self.assertEqual((WINDOW_H, PAD_JOBS, THRESHOLD, OUTCOME_KEEP_H), (168, 10, 0.4, 4320))
         self.assertEqual(CONSTANTS["points"]["improvement_pending"], [0.5, 0.25])
+        self.assertEqual(CONSTANTS["points"]["improvement_repeat_miss"], [0.0, 0.25])
         self.assertEqual(
             CONSTANTS["rating"],
             {
@@ -121,6 +122,7 @@ class TestTheTable(unittest.TestCase):
                 "improvement_withdrawn",
                 "improvement_disapproved",
                 "improvement_failed",
+                "improvement_repeat_miss",
                 "void",
             },
         )
@@ -704,3 +706,151 @@ class TestTheFourSwitchStates(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def tried(job: str, hk: str, ended_ms: int, device: str, kind: str = "not_better") -> JobOutcome:
+    o = improvement(job, hk, ended_ms, kind=kind)
+    o.device = device
+    return o
+
+
+class TestRepeatServed(unittest.TestCase):
+    """An honest miss on a device the same hotkey had already tried earns 0.25 weight points and is
+    still not rated: being served a device again is the network's choice, not the miner's."""
+
+    def test_only_a_repeat_honest_miss_of_the_same_hotkey_earns_it(self) -> None:
+        ledger = Ledger()
+        first = tried("t1", A, NOW - 50, "dev")
+        ledger.add(first)
+        self.assertEqual(
+            (first.repeat, first.s, first.w, first.parts["event"]),
+            (False, 0.0, 0.0, "improvement_failed"),
+        )
+        for n, kind in enumerate(HONEST):
+            again = tried(f"t2{kind}", A, NOW - 40 + n, "dev", kind)
+            ledger.add(again)
+            self.assertTrue(again.repeat)
+            self.assertEqual((again.s, again.w), (0.0, 0.25), kind)
+            self.assertEqual(
+                again.parts, {"failed": kind, "repeat": True, "event": "improvement_repeat_miss"}
+            )
+            self.assertFalse(rated(again, NOW), "still not one of the rating's jobs")
+        # another hotkey's first try on the device, and this hotkey's first on another: no repeat
+        other = tried("o1", B, NOW - 30, "dev")
+        elsewhere = tried("e1", A, NOW - 30, "dev-2")
+        ledger.add(other)
+        ledger.add(elsewhere)
+        self.assertEqual(
+            (other.repeat, other.w, elsewhere.repeat, elsewhere.w), (False, 0.0, False, 0.0)
+        )
+
+    def test_a_repeat_that_passes_or_is_a_copy_a_refusal_or_a_reject_scores_as_before(self) -> None:
+        ledger = Ledger()
+        ledger.add(tried("t1", A, NOW - 50, "dev"))
+        passed = tried("t2", A, NOW - 40, "dev", kind="pass")
+        ledger.add(passed)
+        self.assertTrue(passed.repeat)
+        self.assertEqual(
+            (passed.s, passed.w, passed.parts["event"]), (0.5, 0.25, "improvement_pending")
+        )
+        for n, kind in enumerate(("copy", "refused", "reject")):
+            bad = tried(f"b{kind}", A, NOW - 30 + n, "dev", kind)
+            ledger.add(bad)
+            self.assertTrue(bad.repeat)
+            self.assertEqual(
+                (bad.s, bad.w, bad.parts["event"]), (0.0, 0.0, "improvement_failed"), kind
+            )
+
+    def test_the_first_try_never_earns_it_whatever_order_they_are_added_in(self) -> None:
+        ledger = Ledger()
+        later = tried("t2", A, NOW - 10, "dev")
+        earlier = tried("t1", A, NOW - 20, "dev")
+        ledger.add(later)
+        self.assertFalse(later.repeat, "nothing earlier in the ledger yet")
+        ledger.add(earlier)
+        self.assertFalse(earlier.repeat, "a later try does not make the earlier one a repeat")
+
+    def test_it_reaches_the_tries_already_in_the_ledger_and_survives_a_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            store = Store(Path(root) / "state.db")
+            # outcomes recorded before the rule: rows with no `repeat`
+            for job, ended in (("t1", NOW - 300), ("t2", NOW - 200), ("t3", NOW - 100)):
+                row = {
+                    k: v
+                    for k, v in tried(job, A, ended, "dev").__dict__.items()
+                    if k not in ("s", "w", "parts", "repeat")
+                }
+                store.put("outcome", f"{job}/{A}/{ended}", row)
+            ledger = Ledger(store=store)
+            by_job = {o.job: o for o in ledger.outcomes}
+            self.assertEqual([by_job[j].repeat for j in ("t1", "t2", "t3")], [False, True, True])
+            self.assertEqual(ledger.weights(NOW), {A: 0.5})
+            again = Ledger(store=Store(Path(root) / "state.db"))
+            self.assertEqual(sorted(o.job for o in again.outcomes if o.repeat), ["t2", "t3"])
+
+    def test_a_report_recomputes_to_the_same_points_and_an_older_one_as_it_was_made(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            ledger = Ledger(report_dir=Path(root))
+            ledger.add(tried("t1", A, NOW - 300, "dev"))
+            ledger.add(tried("t2", A, NOW - 200, "dev"))
+            ledger.add(production("p", B, NOW - 100))
+            report = ledger.report(
+                NOW,
+                uids(A, B),
+                owner_hotkey=OWNER,
+                admitted=[A, B],
+                reachable=[A, B],
+                eligible=[A, B],
+            )
+            rows = {r["job"]: r for r in report["jobs"]}
+            self.assertEqual((rows["t2"]["repeat"], rows["t2"]["w"]), (True, 0.25))
+            self.assertEqual(recompute(report)["differences"], [])
+            # a report of before the rule: no `repeat` in its rows; recomputed as made (0 for t2)
+            older = json.loads(json.dumps(report))
+            for row in older["jobs"]:
+                row.pop("repeat", None)
+            self.assertEqual(
+                outcome_of(next(r for r in older["jobs"] if r["job"] == "t2")).repeat, False
+            )
+            self.assertEqual(
+                score(outcome_of(next(r for r in older["jobs"] if r["job"] == "t2"))), 0.0
+            )
+            self.assertEqual(
+                points(outcome_of(next(r for r in older["jobs"] if r["job"] == "t2")))[1], 0.0
+            )
+
+    def test_the_real_sequence_of_uid_290_on_1_dec_2026(self) -> None:
+        """uid 290's tries as the platform recorded them: four repeat misses (three on
+        d84895a773e4, one on be00ab3f38bb) earn 4 x 0.25; each device's first try, and the offer
+        on its fifth, as before."""
+        hk = "5H8nTEdhm9fakefakefakefakefakefakefakefakefakefak"
+        seq = [
+            ("imp-a7179d1f6342", "e60638191357", "pass", 1796111850572),
+            ("imp-3c2d15022ebe", "d84895a773e4", "not_better", 1796113863159),
+            ("imp-d8a551397abe", "d84895a773e4", "not_better", 1796116183662),
+            ("imp-f013e432f042", "d84895a773e4", "not_better", 1796118442014),
+            ("imp-840a9fb0ae8d", "d84895a773e4", "not_better", 1796120750354),
+            ("imp-6f2d04abba0f", "d84895a773e4", "pass", 1796125194939),
+            ("imp-1ce69a6d18ad", "be00ab3f38bb", "not_better", 1796130632741),
+            ("imp-d9e112843e7d", "be00ab3f38bb", "not_better", 1796135594229),
+        ]
+        now = 1796140000000
+        ledger = Ledger()
+        for job, device, kind, ended in seq:
+            ledger.add(tried(job, hk, ended, device, kind))
+        repeats = sorted(
+            o.job for o in ledger.outcomes if o.parts["event"] == "improvement_repeat_miss"
+        )
+        self.assertEqual(
+            repeats,
+            ["imp-840a9fb0ae8d", "imp-d8a551397abe", "imp-d9e112843e7d", "imp-f013e432f042"],
+        )
+        firsts = [o for o in ledger.outcomes if o.job in ("imp-3c2d15022ebe", "imp-1ce69a6d18ad")]
+        self.assertEqual({o.parts["event"] for o in firsts}, {"improvement_failed"})
+        # two pending offers (0.25 each) and four repeat misses (0.25 each)
+        self.assertEqual(ledger.weights(now), {hk: 1.5})
+        # the rating: the two offers alone (0.5 each), every miss left out, padded to 10 jobs
+        self.assertEqual(ledger.ratings(now), {hk: 0.1})
+
+
+HONEST = ("not_better", "gate", "timeout")

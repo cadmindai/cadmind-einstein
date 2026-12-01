@@ -107,7 +107,11 @@ FORMULA = {
         " it: 1 and 1 (then rated 1-2 stars or refunded for its quality: 0 and 0); the client"
         " answers try again: 0 and 0; not interested, or the offer withdrawn: it keeps 0.5 and"
         " 0.25; a try that failed: 0 weight points, and for the rating it depends why (see"
-        " rating). A device you reject, before accepting its job, is not counted at all."
+        " rating), except a repeat-served device: an improvement try that ends as an honest miss"
+        " (not judged a level higher, failed the gate, timed out) on a device the same hotkey had"
+        " already tried before earns 0.25 weight points, and is still not counted in the rating"
+        " -- being served a device again is the network's choice, not yours. A device you"
+        " reject, before accepting its job, is not counted at all."
     ),
     "rating": (
         "rating = the rating points of your jobs that ended in the last 7 days / their number,"
@@ -120,7 +124,7 @@ FORMULA = {
     "weight": (
         "weight = the sum of your weight-point changes dated in the last 7 days, whatever the"
         " age of the job they are about, never below zero: a change of points is dated when it"
-        " happens"
+        " happens. A repeat-served honest miss adds 0.25, dated its end"
     ),
     "share": (
         "share = your part of the current vector; proportional to weight under the history rule"
@@ -130,6 +134,8 @@ FORMULA = {
         "signal": "what decided a delivered job's points: none, download, stars or refund;"
         " on an improvement, the answer to its offer",
         "failed": "why an attempt scored 0: reject, gate, timeout, copy, refused or not_better",
+        "repeat": "true on an honest miss on a device the same hotkey had already tried"
+        " (event improvement_repeat_miss: 0.25 weight points)",
     },
     "votes": "the validators' votes are shown and published; they never score a client job."
     " On an improvement the judge is a filter only: it decides whether an offer is made",

@@ -7,6 +7,18 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **A repeat-served honest miss earns 0.25 weight points.** An improvement try that ends as an honest miss (not
+  judged a level higher, failed the Watt gate, timed out: `scoring.HONEST_MISSES`) on a device the same hotkey had
+  already tried before earns 0.25 weight points (`improvement_repeat_miss` in `constants.points`, `parts.repeat`).
+  The rating is unchanged: an honest miss is still not counted in it. Being served a device again is the network's
+  choice, not the miner's. The first try on a device never earns it, a repeat that passes scores as any pass, and a
+  copy, a refused workspace or a reject never earns it. Each outcome records `repeat` when the ledger adds it and
+  publishes it; outcomes already in the ledger are marked at the validator's next start, so the rule reaches the
+  tries of the last 7 days. A report published before this release has no `repeat` in its rows and recomputes as
+  it was made.
+
 ## [0.6.31] - 2026-11-30
 
 ### Changed

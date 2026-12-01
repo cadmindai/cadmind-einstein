@@ -156,6 +156,7 @@ POINTS: dict[str, tuple[float, float]] = {
     "improvement_withdrawn": (0.5, 0.25),
     "improvement_disapproved": (0.0, 0.0),
     "improvement_failed": (0.0, 0.0),
+    "improvement_repeat_miss": (0.0, 0.25),
     "void": (0.0, 0.0),
 }
 HONEST_MISSES = ("not_better", "gate", "timeout")
@@ -170,8 +171,10 @@ quality refund), ``failed`` (an attempt that did not deliver). Improvement: ``im
 ``improvement_not_interested`` and ``improvement_withdrawn`` (both keep the pending value),
 ``improvement_disapproved`` (accepted, then rated 1-2 stars or refunded for its quality),
 ``improvement_failed`` (the gate, a timeout, a copy, a refusal, not a level higher; the first,
-second and last are left out of the rating, :data:`HONEST_MISSES`). ``void``: not counted as a job
-at all."""
+second and last are left out of the rating, :data:`HONEST_MISSES`), ``improvement_repeat_miss``
+(an honest miss on a device the same hotkey had already tried: 0.25 weight points, still left out
+of the rating -- being served a device again is the network's choice, not the miner's;
+:attr:`JobOutcome.repeat`). ``void``: not counted as a job at all."""
 LANES = ("production", "improvement")
 OFFER_SIGNALS = ("accepted", "try_again", "not_interested", "withdrawn")
 """a client's (or the platform's) answer to an improvement offer: the first one is final"""
@@ -196,6 +199,11 @@ class JobOutcome:
     """production (a client job) | improvement (a try at improving a delivered device)"""
     device: str = ""
     """improvement: the platform's job id of the delivered version it improves"""
+    repeat: bool = False
+    """improvement: the same hotkey had already tried this ``device`` (an earlier try of it, any
+    outcome, in the ledger when this one was added: :meth:`Ledger.add`). Recorded with the outcome
+    and published, so a report recomputes to the same points; an outcome from before this rule
+    reads False."""
     levels: dict[str, Any] = field(default_factory=dict)
     """improvement: ``{"base": int, "result": int, "judge": str}`` -- the judge's level of the
     delivered version and of the result, and the judge that gave them"""
@@ -278,6 +286,9 @@ def _points(
             else:
                 event = f"improvement_{answer}"
             parts = {"signal": answer or "none"}
+        elif o.repeat and o.kind in HONEST_MISSES:
+            # served a device it had tried before, an honest miss again: the network's choice
+            event, parts = "improvement_repeat_miss", {"failed": o.kind, "repeat": True}
         else:
             event, parts = "improvement_failed", {"failed": o.kind or "failed"}
     elif o.passed:
@@ -762,6 +773,7 @@ class Ledger:
                 o = outcome_of(row)
                 self.jobs[_key(o)] = o
             if self.jobs:
+                self._mark_repeats()
                 score_all(self.jobs.values())
                 return
         if self.report_dir is None or not self.report_dir.is_dir():
@@ -774,6 +786,7 @@ class Ledger:
                 self.jobs[_key(o)] = o
                 self._save(o)
             self._last_vector = dict(newest.get("vector_by_hotkey") or {})
+            self._mark_repeats()
             score_all(self.jobs.values())
 
     def _save(self, o: JobOutcome) -> None:
@@ -787,9 +800,37 @@ class Ledger:
 
     def add(self, o: JobOutcome) -> float:
         with self._lock:
+            self._mark_repeat(o)
             self.jobs[_key(o)] = o
             self._save(o)
             return score(o)
+
+    def _mark_repeat(self, o: JobOutcome) -> bool:
+        """Inside the lock: set ``o.repeat`` when the ledger holds an earlier try of the same hotkey
+        on the same device (ended before it; any outcome). Never unset: a repeat stays one when the
+        earlier try is pruned. Answers whether it changed."""
+        if o.repeat or o.lane != "improvement" or not o.device:
+            return False
+        mine = (o.ended_ms, o.job)
+        if any(
+            p is not o
+            and p.lane == "improvement"
+            and p.hotkey == o.hotkey
+            and p.device == o.device
+            and (p.ended_ms, p.job) < mine
+            for p in self.jobs.values()
+        ):
+            o.repeat = True
+            return True
+        return False
+
+    def _mark_repeats(self) -> None:
+        """Inside the lock, at a load: an outcome recorded before :attr:`JobOutcome.repeat` existed
+        is marked from the ledger it is in (the rule reaches the tries still in the window), and
+        saved so."""
+        for o in sorted(self.jobs.values(), key=lambda x: (x.ended_ms, x.job)):
+            if self._mark_repeat(o):
+                self._save(o)
 
     def find(self, job: str) -> JobOutcome | None:
         """The passing outcome of ``job`` (a delivery, or an improvement taken as an offer), at
