@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.32] - 2026-12-01
+
 ### Changed
 
 - **A repeat-served honest miss earns 0.25 weight points.** An improvement try that ends as an honest miss (not
