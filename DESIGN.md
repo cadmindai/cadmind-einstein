@@ -793,7 +793,12 @@ the dated weight. It moves instead, linearly, over **14 days**.
   asks the platform for its next device and runs the try as a job of kind `improvement`, whose id is the try's id
   (`imp-<12 hex>`, made by the platform). The miner's workspace is a fork of the delivered version, with a second,
   read-only fork beside it; `work` adds `improvement: true`, `base`, `level` (the judge's level of the delivered
-  version) and `notes` (what the judge said of it), and there is no client to ask (`no_questions`). The validator
+  version) and `notes` (what the judge said of it), and there is no client to ask (`no_questions`). The level and
+  the notes are those of the delivered version's vote under today's judge, made at the hand-out when it is not
+  cached yet -- the same vote the result is compared with -- so a miner improves toward the bar it is judged
+  against. When that vote cannot be made in time (the platform frees a try with no grant within 10 minutes), the
+  lane's level and the stored notes are served; a result then judged against another level and found not a level
+  higher counts for nothing (void), as the miner aimed at a target that was not its own. The validator
   serves improvement jobs only while it has a judge: no judge, no filter. They run on spare places only.
 - **Reject.** `POST /v1/jobs/reject` on an improvement job rejects the device: the miner is never served that
   device again, nothing is counted, and it is free at once. Without limit, and **only before the job is

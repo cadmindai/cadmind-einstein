@@ -3182,8 +3182,10 @@ class Desk:
             if not IMPROVEMENT_ID.match(tid) or not brief.strip() or not device:
                 self._say("improvement-next:malformed", "improvement: a malformed device answer")
                 return
-            level = got.get("level")
-            notes = self.improvement_book.notes_for(device, got.get("finding"))
+            # the level and notes of the very base vote the result will be compared with (0.6.34),
+            # else the lane's
+            target = self.improvement_book.target_for(device, got.get("level"), got.get("finding"))
+            level, notes = target["level"], target["notes"]
             with self._mut():
                 m = self.miners.get(hotkey)
                 if tid in self.jobs or self.improvement_book.known(tid):
@@ -3204,6 +3206,7 @@ class Desk:
                         "device": device,
                         "level": level if isinstance(level, int) else None,
                         "notes": notes,
+                        "base": target["base"],
                     },
                 )
                 wait_s = 0.0
@@ -3213,6 +3216,8 @@ class Desk:
                     hotkey=hotkey,
                     device=device,
                     level=level if isinstance(level, int) else None,
+                    base=target["base"],
+                    lane_level=got.get("level") if got.get("level") != level else None,
                     existing=got.get("existing") is True or None,
                 )
         finally:
@@ -3282,6 +3287,10 @@ class Desk:
         points while it is pending). ``not_better`` (not a level above the delivered version)
         and ``refused`` (the platform refused the workspace) score 0. Written once per try."""
         tid, hk = str(row["try_id"]), str(row["hotkey"])
+        # served one level and judged against another (`ImprovementBook._judge`): a result not a
+        # level higher counts for nothing -- its miner improved toward a target that was not the one
+        # it is compared with
+        mismatch = bool(row.get("mismatch")) and kind == "not_better"
         with self._mut():
             if any(o.job == tid and o.hotkey == hk for o in self.ledger.outcomes):
                 return
@@ -3299,6 +3308,13 @@ class Desk:
                     lane="improvement",
                     device=str(row.get("device") or ""),
                     levels=dict(levels),
+                    void=(
+                        f"served as level {row.get('level')},"
+                        f" judged against level {levels.get('base')}"
+                        if mismatch
+                        else ""
+                    ),
+                    void_ms=self.now_ms() if mismatch else 0,
                 )
             )
             if kind == "pass":

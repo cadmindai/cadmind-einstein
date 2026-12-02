@@ -51,6 +51,11 @@ RETRY_MAX_S = 3600.0
 BUNDLE_WAIT_S = 24 * 3600.0
 """how long a result's bundle may stay unready before the try is reported without a vote"""
 REPORT_TRIES = 30
+BASE_AT_HANDOUT_S = 360.0
+"""how long a try's hand-out waits for the delivered version's base vote
+(:meth:`ImprovementBook.target_for`): the platform frees a try that gets no grant within 10
+minutes, so past this the try is served the lane's level and notes, and a result judged against
+another base is not counted against its miner (:meth:`ImprovementBook._judge`)"""
 NS, REF_NS = "improvement", "improvement-ref"
 OFFER, NOT_BETTER, FAILED = "offer", "not_better", "failed"
 """what a try's result says to the platform"""
@@ -251,6 +256,11 @@ class ImprovementBook:
         except PlatformError as e:
             return self._later(row, f"bundle: {e.status} {e.code} {e}", count=True, wait_s=0.0)
         better = int(row["score"]) >= int(row["base_score"]) + 1
+        served = row.get("level")
+        if isinstance(served, int) and served != int(row["base_score"]):
+            # served one level, judged against another (a lane-level hand-out, `target_for`): the
+            # miner improved toward a target that was not the one its result is compared with
+            row["mismatch"] = True
         row.update(
             state="reporting",
             outcome=OFFER if better else NOT_BETTER,
@@ -263,6 +273,8 @@ class ImprovementBook:
                 f"judged level {row['score']}, the delivered version level {row['base_score']}: "
                 "not a level higher"
             )
+            if row.get("mismatch"):
+                row["why"] += f" (it was served as level {served}: not counted against its miner)"
         self._save(row)
         return self._report(row)
 
@@ -296,17 +308,28 @@ class ImprovementBook:
             raise _LaterError("the try named no delivered version", count=True)
         key = f"{device}|{rv.digest}"
         cached = self.kv.get(REF_NS, key)
-        if isinstance(cached, dict) and cached.get("score") is not None:
+        # a row of before the notes were kept (0.6.34) is voted again once: its notes are what a try
+        # is served
+        if isinstance(cached, dict) and cached.get("score") is not None and "notes" in cached:
             return {**cached, "cached": True}
         # the "compare" copy: the delivered version without the pictures a try's bundle never has
         # (its studio render, the client's photos), so both sides are judged on the same kinds of
         # pictures
         got = self.platform.review_bundle(device, "compare")
         vote = self._vote(rv, got, {"ended_ms": self.now_ms()})
+        from .votes import judge_notes  # noqa: PLC0415
+
+        try:
+            notes = judge_notes(vote)
+        except (TypeError, KeyError, ValueError, AttributeError):
+            notes = {"lines": [], "nudges": []}  # a vote with no deciding sample to read: no notes
         row = {
             "score": vote["score"],
             "value": vote.get("value"),
             "samples": vote.get("samples"),
+            # what the judge said of it: what a try on it is served (`target_for`), so a miner
+            # improves toward the very vote its result is compared with
+            "notes": notes,
             "device": device,
             "judge": rv.digest,
             "at_ms": self.now_ms(),
@@ -314,6 +337,48 @@ class ImprovementBook:
         self.kv.put(REF_NS, key, row)
         self.log(f"improvement: delivered version {device} voted {vote['score']} (cached)")
         return {**row, "cached": False}
+
+    def target_for(
+        self,
+        device: str,
+        lane_level: Any,
+        finding: Any = None,
+        *,
+        budget_s: float = BASE_AT_HANDOUT_S,
+    ) -> dict[str, Any]:
+        """What a try on ``device`` is served: ``{level, notes, base}``. The level and notes of the
+        delivered version's base vote under today's judge (:meth:`base_vote`, cached per device and
+        judge) -- the very vote the try's result is compared with -- when it can be had within
+        ``budget_s`` (``base`` "fresh"); else the platform's lane level and the notes of this
+        validator's stored vote or the platform's finding (``base`` "lane"), as before 0.6.34."""
+        rv = self.reviewer
+        if self.active and rv is not None and device:
+            deadline = time.monotonic() + max(0.0, budget_s)
+            while True:
+                try:
+                    base = self.base_vote(device)
+                    notes = base.get("notes") or {}
+                    if not (notes.get("lines") or notes.get("nudges")):
+                        # the vote said nothing to read (no deciding sample): the notes as before,
+                        # the level its own
+                        notes = self.notes_for(device, finding)
+                    return {"level": int(base["score"]), "notes": dict(notes), "base": "fresh"}
+                except _LaterError as e:
+                    left = deadline - time.monotonic()
+                    if e.count or left <= 0:
+                        self.log(f"improvement: {device} served the lane's level ({e})")
+                        break
+                    time.sleep(min(left, max(1.0, e.wait_s or RETRY_FIRST_S)))
+                except Exception as e:  # noqa: BLE001 -- the platform, a provider: serve the lane's
+                    self.log(
+                        f"improvement: {device} served the lane's level ({type(e).__name__}: {e})"
+                    )
+                    break
+        return {
+            "level": lane_level if isinstance(lane_level, int) else None,
+            "notes": self.notes_for(device, finding),
+            "base": "lane",
+        }
 
     def _levels(self, row: Mapping[str, Any]) -> dict[str, Any]:
         return {

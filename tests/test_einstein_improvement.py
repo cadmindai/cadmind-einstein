@@ -14,7 +14,8 @@ import json
 import random
 import unittest
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
+from unittest import mock
 
 from cadmind_einstein.agent_miner import outcome
 from cadmind_einstein.desk import IMPROVEMENT_ASK_S, IMPROVEMENT_PAUSE_S, Desk, DeskError, Job
@@ -260,6 +261,7 @@ class Rig(unittest.TestCase):
 class TestServing(Rig):
     def test_a_free_miner_of_the_improvement_lane_is_served_the_next_device(self) -> None:
         self.p.device("dev-1", level=1, finding=FINDING, lineage=["older-1"])
+        self.rv.levels["dev-1"] = 1  # today's judge agrees with the lane's level
         first = self.poll(A)
         self.assertEqual((first["job"], first["lane"]), (None, "improvement"))
         w = self.poll(A)
@@ -517,7 +519,8 @@ class TestTheGate(Rig):
         (rep,) = self.p.results[tid]
         self.assertEqual((rep["outcome"], rep["score"], rep["base_score"]), ("failed", None, None))
         self.assertIn("did not pass the Watt gate", rep["why"])
-        self.assertEqual(self.rv.judged, [])  # a failed gate gets no vote
+        # a failed gate gets no vote of its own (the delivered version was judged at the hand-out)
+        self.assertNotIn(tid, self.rv.judged)
         self.assertEqual(self.desk.failures(A)[0]["kind"], "gate")
         # never sent to another miner by the validator: the platform puts it back on the lane
         self.assertEqual(self.desk.status(tid)["state"], "done")
@@ -574,8 +577,10 @@ class TestTheJudgeFilter(Rig):
         self.rv.levels[tid] = 2
         self.assertEqual(self.drain(), ["reported"])
         # the try, then the delivered version under today's judge, on its compare copy
-        self.assertEqual(self.rv.judged, [tid, "dev-1"])
-        self.assertEqual(self.p.asked[-1], ("dev-1", "compare"))
+        # the delivered version under today's judge, on its compare copy, at the hand-out (0.6.34);
+        # then the try
+        self.assertEqual(self.rv.judged, ["dev-1", tid])
+        self.assertIn(("dev-1", "compare"), self.p.asked)
         (rep,) = self.p.results[tid]
         (row,) = self.desk.improvement_book.rows(A)
         self.assertEqual(
@@ -863,6 +868,7 @@ class TestStats(Rig):
         self.desk.reject(A, live["job"], "", "")
         self.drain()
         self.p.device("dev-4")
+        self.rv.levels["dev-4"] = 1
         live = self.served(A)
         d = self.doc(A)
         self.assertEqual((d["lane"], d["lanes_open"]), ("improvement", True))
@@ -1091,3 +1097,96 @@ def test_judge_notes_keep_the_lines_not_ruled_ok_main_first() -> None:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTheSameBase(Rig):
+    """A try's target level and notes come from the very base vote its result is compared with
+    (0.6.34): a device the lane recorded at level 1 with old notes, which today's judge puts at
+    level 2, was served level 1 and judged against level 2 -- four tries spent on a hidden bar."""
+
+    OLD: ClassVar[dict[str, Any]] = {"lines": [], "nudges": ["wheels stayed at 32 mm"]}
+    NEW: ClassVar[dict[str, Any]] = {"lines": [], "nudges": ["the swing arm flexes under load"]}
+
+    def setUp(self) -> None:
+        super().setUp()
+        # this validator's stored production vote on the device: the old judgement (level 1)
+        self.rv.kv.put("vote", f"dev-1|{self.rv.me}", {"score": 1, "old": True})
+
+    def notes(self, vote: Any) -> dict[str, Any]:
+        return dict(self.OLD if vote.get("old") else self.NEW)
+
+    def test_the_fresh_base_level_and_notes_are_served(self) -> None:
+        self.p.device("dev-1", level=1)
+        self.rv.levels["dev-1"] = 2
+        with mock.patch("cadmind_einstein.votes.judge_notes", side_effect=self.notes):
+            w = self.served(A)
+        self.assertEqual((w["level"], w["notes"]), (2, self.NEW))
+        self.assertEqual(self.desk.jobs[w["job"]].improvement["base"], "fresh")
+        self.assertEqual(
+            self.rv.judged, ["dev-1"], "the delivered version, judged once at the hand-out"
+        )
+        # its result is compared with that same vote, cached: no second vote of the base
+        self.desk.accept(A, w["job"])
+        self.p.work(w["workspace"], BETTER, deliverable=True)
+        self.desk.submit(A, w["job"], w["workspace"], "d")
+        wait_state(self.desk, w["job"], ("done",))
+        self.assertTrue(self.desk.wait_idle())
+        self.rv.levels[w["job"]] = 3
+        self.assertEqual(self.drain(), ["reported"])
+        self.assertEqual(self.rv.judged, ["dev-1", w["job"]])
+        o = self.outcome_of(w["job"])
+        self.assertEqual((o.kind, o.levels["base"], o.levels["result"]), ("pass", 2, 3))
+
+    def test_without_a_fresh_base_the_lanes_is_served_and_a_miss_against_another_is_void(
+        self,
+    ) -> None:
+        self.p.device("dev-1", level=1)
+        self.rv.levels["dev-1"] = 2
+        self.rv.errors.append(RuntimeError("the judge is down"))  # the hand-out's base vote fails
+        with mock.patch("cadmind_einstein.votes.judge_notes", side_effect=self.notes):
+            w = self.served(A)
+        self.assertEqual((w["level"], w["notes"]["nudges"]), (1, self.OLD["nudges"]))
+        self.assertEqual(self.desk.jobs[w["job"]].improvement["base"], "lane")
+        self.desk.accept(A, w["job"])
+        self.p.work(w["workspace"], BETTER, deliverable=True)
+        self.desk.submit(A, w["job"], w["workspace"], "d")
+        wait_state(self.desk, w["job"], ("done",))
+        self.assertTrue(self.desk.wait_idle())
+        self.rv.levels[w["job"]] = 2  # a level above what it was served, not above today's base
+        self.assertEqual(self.drain(), ["reported"])
+        (rep,) = self.p.results[w["job"]]
+        self.assertEqual((rep["outcome"], rep["base_score"]), ("not_better", 2))
+        self.assertIn("served as level 1: not counted against its miner", rep["why"])
+        o = self.outcome_of(w["job"])
+        self.assertEqual(
+            (o.void, o.s, o.w, o.parts["event"]),
+            ("served as level 1, judged against level 2", 0, 0, "void"),
+        )
+        # the next try on it is served the base now cached; a miss there is an honest repeat miss
+        self.p.device("dev-1", level=1)
+        self.clock.t += IMPROVEMENT_PAUSE_S + 60
+        with mock.patch("cadmind_einstein.votes.judge_notes", side_effect=self.notes):
+            w2 = self.served(A)
+        self.assertEqual((w2["level"], self.desk.jobs[w2["job"]].improvement["base"]), (2, "fresh"))
+        self.desk.accept(A, w2["job"])
+        self.p.work(w2["workspace"], BETTER, deliverable=True)
+        self.desk.submit(A, w2["job"], w2["workspace"], "d")
+        wait_state(self.desk, w2["job"], ("done",))
+        self.assertTrue(self.desk.wait_idle())
+        self.rv.levels[w2["job"]] = 2
+        self.drain()
+        o2 = self.outcome_of(w2["job"])
+        self.assertEqual(
+            (o2.void, o2.repeat, o2.w, o2.parts["event"]),
+            ("", True, 0.25, "improvement_repeat_miss"),
+        )
+
+    def test_a_cached_base_of_before_the_notes_were_kept_is_voted_again_once(self) -> None:
+        book = self.desk.improvement_book
+        book.kv.put("improvement-ref", f"dev-1|{self.rv.digest}", {"score": 1, "device": "dev-1"})
+        self.p.device("dev-1", level=1)
+        self.rv.levels["dev-1"] = 1
+        with mock.patch("cadmind_einstein.votes.judge_notes", side_effect=self.notes):
+            self.assertEqual(book.target_for("dev-1", 1)["notes"], self.NEW)
+            self.assertEqual(book.target_for("dev-1", 1)["notes"], self.NEW)
+        self.assertEqual(self.rv.judged, ["dev-1"], "voted again once, then cached with its notes")
