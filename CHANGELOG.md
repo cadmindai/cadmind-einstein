@@ -7,6 +7,20 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.33] - 2026-12-02
+
+### Added
+
+- **The operator can clear miners' failures that the network caused** (`POST /v1/operator/clear {hotkeys,
+  reason, before_ms?, kinds?}`, token-gated like `void`, logged). For each hotkey: its client-lane gate failures,
+  timeouts and rejections that ended before `before_ms` (now by default) are made void -- they count for nothing
+  in the rating, the weight and the record, stay published with the reason, and a report recomputes the same way;
+  a copy verdict only when `kinds` names it. Its lifetime failure counters (rejected, overturned, copied, failed,
+  not finished, suspensions, admission failures, strikes) are zeroed and the abuse policy's marks forgotten, and
+  the stats' frozen day rows before `before_ms` lose their timeouts. Passes, deliveries, improvement tries,
+  `assigned`, a current block and the key are never touched. The miners' stats leave a void gate failure or
+  timeout out of their counts, as they already did a void rejection.
+
 ## [0.6.32] - 2026-12-01
 
 ### Changed
