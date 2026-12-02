@@ -51,11 +51,6 @@ RETRY_MAX_S = 3600.0
 BUNDLE_WAIT_S = 24 * 3600.0
 """how long a result's bundle may stay unready before the try is reported without a vote"""
 REPORT_TRIES = 30
-BASE_AT_HANDOUT_S = 360.0
-"""how long a try's hand-out waits for the delivered version's base vote
-(:meth:`ImprovementBook.target_for`): the platform frees a try that gets no grant within 10
-minutes, so past this the try is served the lane's level and notes, and a result judged against
-another base is not counted against its miner (:meth:`ImprovementBook._judge`)"""
 NS, REF_NS = "improvement", "improvement-ref"
 OFFER, NOT_BETTER, FAILED = "offer", "not_better", "failed"
 """what a try's result says to the platform"""
@@ -338,42 +333,28 @@ class ImprovementBook:
         self.log(f"improvement: delivered version {device} voted {vote['score']} (cached)")
         return {**row, "cached": False}
 
-    def target_for(
-        self,
-        device: str,
-        lane_level: Any,
-        finding: Any = None,
-        *,
-        budget_s: float = BASE_AT_HANDOUT_S,
-    ) -> dict[str, Any]:
+    def target_for(self, device: str, lane_level: Any, finding: Any = None) -> dict[str, Any]:
         """What a try on ``device`` is served: ``{level, notes, base}``. The level and notes of the
         delivered version's base vote under today's judge (:meth:`base_vote`, cached per device and
-        judge) -- the very vote the try's result is compared with -- when it can be had within
-        ``budget_s`` (``base`` "fresh"); else the platform's lane level and the notes of this
-        validator's stored vote or the platform's finding (``base`` "lane"), as before 0.6.34."""
+        judge) -- the very vote the try's result is compared with (``base`` "fresh"): read from the
+        cache, or made now when the platform's bundle of the delivered version is ready. NEVER
+        waited for: when it cannot be had at once (the bundle is still being made, the judge is
+        down, the spend cap), the platform's lane level and the notes of this validator's stored
+        vote or the platform's finding (``base`` "lane"), as before 0.6.34 -- a hand-out is never
+        held while a try's 10 minutes to its grant run. A not-better result judged against another
+        level then counts for nothing (:meth:`_judge`), and judging it caches the fresh vote for
+        every later try on the device."""
         rv = self.reviewer
         if self.active and rv is not None and device:
-            deadline = time.monotonic() + max(0.0, budget_s)
-            while True:
-                try:
-                    base = self.base_vote(device)
-                    notes = base.get("notes") or {}
-                    if not (notes.get("lines") or notes.get("nudges")):
-                        # the vote said nothing to read (no deciding sample): the notes as before,
-                        # the level its own
-                        notes = self.notes_for(device, finding)
-                    return {"level": int(base["score"]), "notes": dict(notes), "base": "fresh"}
-                except _LaterError as e:
-                    left = deadline - time.monotonic()
-                    if e.count or left <= 0:
-                        self.log(f"improvement: {device} served the lane's level ({e})")
-                        break
-                    time.sleep(min(left, max(1.0, e.wait_s or RETRY_FIRST_S)))
-                except Exception as e:  # noqa: BLE001 -- the platform, a provider: serve the lane's
-                    self.log(
-                        f"improvement: {device} served the lane's level ({type(e).__name__}: {e})"
-                    )
-                    break
+            try:
+                base = self.base_vote(device)
+                notes = base.get("notes") or {}
+                if not (notes.get("lines") or notes.get("nudges")):
+                    # the vote said nothing to read (no deciding sample): the notes as before
+                    notes = self.notes_for(device, finding)
+                return {"level": int(base["score"]), "notes": dict(notes), "base": "fresh"}
+            except Exception as e:  # noqa: BLE001 -- not ready, the judge, the platform: serve the lane's
+                self.log(f"improvement: {device} served the lane's level ({type(e).__name__}: {e})")
         return {
             "level": lane_level if isinstance(lane_level, int) else None,
             "notes": self.notes_for(device, finding),

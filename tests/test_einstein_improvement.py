@@ -1190,3 +1190,18 @@ class TestTheSameBase(Rig):
             self.assertEqual(book.target_for("dev-1", 1)["notes"], self.NEW)
             self.assertEqual(book.target_for("dev-1", 1)["notes"], self.NEW)
         self.assertEqual(self.rv.judged, ["dev-1"], "voted again once, then cached with its notes")
+
+    def test_the_hand_out_never_waits_for_a_bundle_still_being_made(self) -> None:
+        """The platform's bundle of the delivered version is not ready at the hand-out: the try is
+        served the lane's level AT ONCE (a try has 10 minutes to its grant), never held while it is
+        made."""
+        import time as _time
+
+        self.p.device("dev-1", level=1)
+        self.rv.levels["dev-1"] = 2
+        self.p.not_ready = 1
+        started = _time.monotonic()
+        w = self.served(A)
+        self.assertLess(_time.monotonic() - started, 5.0, "served without waiting")
+        self.assertEqual((w["level"], self.desk.jobs[w["job"]].improvement["base"]), (1, "lane"))
+        self.assertEqual(self.rv.judged, [], "nothing voted at the hand-out")

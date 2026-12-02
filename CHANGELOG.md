@@ -16,9 +16,11 @@ All notable changes to this project are listed here. The format follows
   compared with a fresh vote on the delivered version under today's judge: a device recorded at level 1 and re-judged
   at level 2 had four tries spent toward the wrong bar. The hand-out now makes (or reads, cached per device and
   judge) that fresh vote first, and serves its level and notes; the cached vote keeps its notes for later tries (a
-  cached vote of before is voted again once). When it cannot be made within 6 minutes, the lane's level and notes
+  cached vote of before is voted again once). The hand-out never waits for it: when it cannot be had at once (the
+  platform's bundle of the delivered version is still being made, the judge is down), the lane's level and notes
   are served as before, and a result then judged against another level and found not a level higher is void: 0 and
-  0, out of the rating, its reason published (`served as level N, judged against level M`).
+  0, out of the rating, its reason published (`served as level N, judged against level M`); judging it caches the
+  fresh vote for every later try on the device.
 
 ## [0.6.33] - 2026-12-02
 
