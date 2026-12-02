@@ -175,7 +175,9 @@ def outcome_row(o: JobOutcome, vote: float | None = None) -> dict[str, float]:
     r = _empty()
     if o.lane != "production":  # the counters are the client work's; improvement has its own
         return r
-    if o.kind == "timeout":
+    if (
+        o.kind == "timeout" and not o.void
+    ):  # a void timeout counts for nothing (the operator's clear)
         r["timeouts"] = 1
     if not o.passed:
         return r
@@ -313,6 +315,8 @@ class MinerStats:
         # a void rejection (a confirmed decline, or the operator's) is not counted as one
         void = {o.job for o in outcomes if o.hotkey == hotkey and o.kind == "reject" and o.void}
         void_copy = {o.job for o in outcomes if o.hotkey == hotkey and o.kind == "copy" and o.void}
+        # a void gate failure or timeout (the operator's clear, `Desk.clear`) is not counted either
+        void_any = {(o.job, o.kind) for o in outcomes if o.hotkey == hotkey and o.void}
         with self.desk._lock:  # noqa: SLF001 -- the desk's own lock, read only
             for j in self.desk.jobs.values():
                 last = j.attempts[-1] if j.attempts else None
@@ -325,13 +329,14 @@ class MinerStats:
                     if a.kind == "reject":
                         c["rejected"] += 0 if j.job in void else 1
                     elif a.kind == "gate":
-                        c["gate_failed"] += 1
+                        c["gate_failed"] += 0 if (j.job, "gate") in void_any else 1
                     elif a.kind == "copy":
                         c["copies"] += 0 if j.job in void_copy else 1
                     if (
                         a is last
                         and a.kind in ("gate", "timeout")
                         and j.result.get("label") == "not finished"
+                        and (j.job, a.kind) not in void_any
                     ):
                         c["not_finished"] += 1
         passed_by_other = {o.job for o in outcomes if o.passed and o.hotkey != hotkey}

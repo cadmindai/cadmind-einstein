@@ -890,6 +890,39 @@ class Ledger:
                     out.append(o)
             return out
 
+    def void_failures(
+        self,
+        hotkey: str,
+        reason: str,
+        kinds: Iterable[str],
+        *,
+        before_ms: int,
+        at_ms: int = 0,
+    ) -> list[JobOutcome]:
+        """Mark void (``reason``) every CLIENT-lane outcome of ``hotkey`` of these ``kinds`` that
+        did not pass and ended before ``before_ms``, at any age the ledger still holds; saved with
+        it and with when (``at_ms``: now when 0). Never a pass, never an improvement try; an outcome
+        already void keeps its first reason. Answers the ones newly voided (the operator's clear,
+        :meth:`Desk.clear`)."""
+        kinds = frozenset(kinds)
+        when = int(at_ms) or int(time.time() * 1000)
+        with self._lock:
+            out = []
+            for o in self.jobs.values():
+                if (
+                    o.hotkey == hotkey
+                    and o.lane == "production"
+                    and not o.passed
+                    and o.kind in kinds
+                    and not o.void
+                    and o.ended_ms < before_ms
+                ):
+                    o.void, o.void_ms = reason, when
+                    self._save(o)
+                    score(o)
+                    out.append(o)
+            return out
+
     def voided(self, job: str) -> set[str]:
         """The hotkeys holding a void rejection of ``job``."""
         with self._lock:

@@ -67,7 +67,11 @@ launch cohort and ``p``; ``days`` sets the length, ``end`` ends it, ``restart`` 
 lanes are open -- forgets it so the next opening starts a new one); ``POST
 /v1/operator/release {job, reason}`` (a client job taken back from the miner working it, nobody
 scored); ``POST /v1/operator/void {job, reason}`` (every rejection of a job counts for nothing: out
-of the records, weights and rejection counts). Jobs are not posted here:
+of the records, weights and rejection counts); ``POST /v1/operator/clear {hotkeys, reason,
+before_ms?, kinds?}`` (miners' failures the network caused: their client-lane gate failures,
+timeouts and rejections -- ``kinds``; a copy verdict only by name -- ended before ``before_ms``
+made void, their failure counters zeroed and their abuse marks forgotten; passes, improvement
+tries and ``assigned`` untouched: ``Desk.clear``). Jobs are not posted here:
 the validator CLAIMS them from the platform's queue when it has a free admitted miner
 (``platform.claim``).
 
@@ -136,6 +140,7 @@ BEARER = (
     "/v1/operator/weight_ramp",
     "/v1/operator/release",
     "/v1/operator/void",
+    "/v1/operator/clear",
 )
 """POST routes for the platform and the operator"""
 PRACTICE_RETIRED = {
@@ -805,6 +810,29 @@ def serve(
                             str(body.get("job") or ""),
                             str(body.get("reason") or ""),
                             str(body.get("kind") or "reject"),
+                        ),
+                    )
+                elif self.path == "/v1/operator/clear":
+                    hotkeys = body.get("hotkeys")
+                    kinds = body.get("kinds")
+                    before = body.get("before_ms", 0)
+                    if not isinstance(hotkeys, list) or not all(
+                        isinstance(h, str) for h in hotkeys
+                    ):
+                        raise DeskError("hotkeys is a list of hotkeys")
+                    if kinds is not None and (
+                        not isinstance(kinds, list) or not all(isinstance(k, str) for k in kinds)
+                    ):
+                        raise DeskError("kinds is a list of outcome kinds")
+                    if not isinstance(before, int) or isinstance(before, bool) or before < 0:
+                        raise DeskError("before_ms is epoch milliseconds")
+                    self._send(
+                        200,
+                        desk.clear(
+                            hotkeys,
+                            str(body.get("reason") or ""),
+                            before_ms=before,
+                            **({"kinds": kinds} if kinds is not None else {}),
                         ),
                     )
                 elif self.path == "/v1/operator/admit":

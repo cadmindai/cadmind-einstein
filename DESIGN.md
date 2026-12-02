@@ -213,6 +213,14 @@ validator: freeze on submit, fork, read Watt's verdict (the gate), copy check, s
   ends; one another miner delivers stays a 0 (overturned when that miner is of another coldkey); one owner's
   hotkeys running the fleet out confirm nothing. The operator may void a job's rejections by hand
   (`POST /v1/operator/void {job, reason}`), saved with the outcome so restarts and recompute agree.
+- The operator may clear miners' failures that the network caused, not the miners
+  (`POST /v1/operator/clear {hotkeys, reason, before_ms?, kinds?}`, `Desk.clear`): each named miner's
+  client-lane gate failures, timeouts and rejections that ended before `before_ms` (now by default)
+  are made void the same way, at any age the ledger holds; a copy verdict only when `kinds` names it,
+  since copying is a miner's own failure. Its lifetime failure counters (rejected, overturned, copied,
+  failed, not finished, suspensions, admission failures, strikes) are zeroed and the abuse policy's
+  marks forgotten. Passes, deliveries, improvement tries, `assigned`, a current block and the key are
+  never touched. The answer lists, per miner, what was voided and what each counter read before.
 - A `not-allowed` rejection always gets a second, independent opinion: one rejection never ends a job, otherwise
   "not allowed" would be the cheapest way to skip work.
 - A miner that deregisters mid-job, or is disabled for abuse, loses the job without a score, and that attempt does

@@ -344,3 +344,232 @@ class TestTheRoute(_Rig):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _outcome(job: str, hk: str, ended_ms: int, kind: str, lane: str = "production") -> JobOutcome:
+    return JobOutcome(
+        job=job,
+        hotkey=hk,
+        ended_ms=ended_ms,
+        accepted=kind != "reject",
+        deliverable=kind == "pass",
+        kind=kind,
+        lane=lane,
+        device="dev" if lane == "improvement" else "",
+    )
+
+
+class TestOperatorClear(_Rig):
+    """The operator clears miners' failures the network caused (``Desk.clear``): their client-lane
+    gate failures, timeouts and rejections made void, their failure counters zeroed; passes,
+    improvement tries and ``assigned`` untouched."""
+
+    REASON = "calibration phase: failures caused by the subnet, not the miners"
+
+    def seeded(self) -> int:
+        now = self.desk.now_ms()
+        for job, hk, kind, ago in (
+            ("g1", A, "gate", 3),
+            ("t1", A, "timeout", 2),
+            ("r1", A, "reject", 1),
+            ("c1", A, "copy", 1),
+            ("p1", A, "pass", 1),
+            ("g2", B, "gate", 1),
+        ):
+            self.ledger.add(_outcome(job, hk, now - ago * HOUR_MS, kind))
+        self.ledger.add(_outcome("imp-1", A, now - HOUR_MS, "not_better", lane="improvement"))
+        self.desk.assigned[A], self.desk.delivered[A] = 9, 4
+        self.desk.rejected[A], self.desk.overturned[A], self.desk.copied[A] = 2, 1, 1
+        self.desk.failed[A], self.desk.not_finished[A], self.desk.suspensions[A] = 5, 3, 1
+        self.desk.strikes[A] = 1
+        self.desk.abuse_seen[A] = {"rejected": 2, "copies": 1}
+        self.desk.failed[B] = 1
+        return now
+
+    def kinds_void(self, hk: str) -> dict[str, bool]:
+        return {o.kind: bool(o.void) for o in self.ledger.outcomes if o.hotkey == hk}
+
+    def test_it_voids_the_networks_failures_and_zeroes_the_counters(self) -> None:
+        self.seeded()
+        out = self.desk.clear([A], self.REASON)
+        (row,) = out["miners"]
+        self.assertEqual(sorted(v["kind"] for v in row["voided"]), ["gate", "reject", "timeout"])
+        self.assertEqual(
+            row["counters_before"],
+            {
+                "rejected": 2,
+                "overturned": 1,
+                "copied": 1,
+                "failed": 5,
+                "not_finished": 3,
+                "suspensions": 1,
+                "strikes": 1,
+            },
+        )
+        self.assertTrue(row["abuse_seen_cleared"])
+        # void: the failures; never the pass, the copy (only by name) or the improvement try
+        self.assertEqual(
+            self.kinds_void(A),
+            {
+                "gate": True,
+                "timeout": True,
+                "reject": True,
+                "copy": False,
+                "pass": False,
+                "not_better": False,
+            },
+        )
+        voided = next(o for o in self.ledger.outcomes if o.job == "g1")
+        self.assertEqual((voided.s, voided.w), (0.0, 0.0))
+        self.assertEqual(voided.void, f"operator clear: {self.REASON}")
+        for name in (
+            "rejected",
+            "overturned",
+            "copied",
+            "failed",
+            "not_finished",
+            "suspensions",
+            "strikes",
+        ):
+            self.assertNotIn(A, getattr(self.desk, name), name)
+        self.assertNotIn(A, self.desk.abuse_seen)
+        self.assertEqual((self.desk.assigned[A], self.desk.delivered[A]), (9, 4), "kept")
+        # another miner is untouched
+        self.assertEqual((self.kinds_void(B), self.desk.failed[B]), ({"gate": False}, 1))
+        self.assertTrue(any("failures cleared by the operator" in x for x in self.logs))
+
+    def test_the_stats_and_the_rating_no_longer_count_them_and_a_restart_keeps_it(self) -> None:
+        self.seeded()
+        self.desk.clear([A], self.REASON)
+        rated = [o for o in self.ledger.outcomes if o.hotkey == A and o.lane == "production"]
+        self.assertEqual(sorted(o.kind for o in rated if not o.void), ["copy", "pass"])
+        doc = MinerStats(self.desk).docs([A])["miners"][A]
+        for window in ("24h", "lifetime"):
+            w = doc["windows"][window]
+            self.assertEqual((w["rejected"], w["gate_failed"], w["timeouts"]), (0, 0, 0), window)
+        self.restart()
+        self.assertTrue(all(self.kinds_void(A)[k] for k in ("gate", "timeout", "reject")))
+        self.assertEqual((self.desk.failed.get(A), self.desk.rejected.get(A)), (None, None))
+        self.assertEqual(self.desk.assigned[A], 9)
+
+    def test_a_report_publishes_the_voids_and_recomputes_to_the_same_points(self) -> None:
+        self.seeded()
+        self.desk.clear([A], self.REASON)
+        tmp = Path(self.tmp.name) / "reports"
+        tmp.mkdir()
+        ledger = Ledger(report_dir=tmp)
+        for o in self.ledger.outcomes:
+            ledger.add(
+                JobOutcome(**{k: v for k, v in o.__dict__.items() if k not in ("s", "w", "parts")})
+            )
+        rep = ledger.report(
+            self.desk.now_ms(),
+            {A: 1, B: 2},
+            owner_hotkey=C,
+            admitted=[A, B],
+            reachable=[A, B],
+            eligible=[A, B],
+        )
+        rows = {r["job"]: r for r in rep["jobs"]}
+        self.assertTrue(rows["g1"]["void"].startswith("operator clear:"))
+        self.assertEqual(recompute(rep)["differences"], [])
+
+    def test_only_what_ended_before_and_a_copy_only_by_name(self) -> None:
+        now = self.seeded()
+        out = self.desk.clear([A], self.REASON, before_ms=now - int(1.5 * HOUR_MS))
+        self.assertEqual(sorted(v["job"] for v in out["miners"][0]["voided"]), ["g1", "t1"])
+        out = self.desk.clear([A], self.REASON, kinds=["copy"])
+        self.assertEqual([v["job"] for v in out["miners"][0]["voided"]], ["c1"])
+        self.assertEqual(
+            self.desk.clear([A], "twice")["miners"][0]["voided"],
+            [{"job": "r1", "kind": "reject", "ended_ms": now - HOUR_MS}],
+        )
+        self.assertEqual(self.desk.clear([A], "again")["miners"][0]["voided"], [], "twice: nothing")
+
+    def test_it_refuses_what_it_cannot_do(self) -> None:
+        for kw, why in (
+            ({"hotkeys": [A], "reason": "  "}, "a clear says why"),
+            ({"hotkeys": [], "reason": "x"}, "name the hotkeys"),
+            ({"hotkeys": [A], "reason": "x", "kinds": ["pass"]}, "kinds are some of"),
+            (
+                {"hotkeys": [A], "reason": "x", "before_ms": self.desk.now_ms() + 10**6},
+                "in the future",
+            ),
+            ({"hotkeys": [f"h{i}" for i in range(65)], "reason": "x"}, "at most 64"),
+        ):
+            with self.subTest(why=why), self.assertRaises(DeskError) as e:
+                self.desk.clear(kw.pop("hotkeys"), kw.pop("reason"), **kw)
+            self.assertIn(why, str(e.exception))
+
+    def test_the_live_counts_of_the_five_calibration_miners(self) -> None:
+        """The validator's state of 2 Dec 2026, as the operator read it: in the window 279: 4 gate;
+        284: 1 gate + 1 reject; 286: 1 gate; 56: one reject void already; 282: none."""
+        now = self.desk.now_ms()
+        m56, m279, m282, m284, m286 = "hk56", "hk279", "hk282", "hk284", "hk286"
+        for job, hk, kind in (
+            *((f"279-g{i}", m279, "gate") for i in range(4)),
+            ("284-g", m284, "gate"),
+            ("284-r", m284, "reject"),
+            ("286-g", m286, "gate"),
+            ("56-r", m56, "reject"),
+        ):
+            self.ledger.add(_outcome(job, hk, now - HOUR_MS, kind))
+        self.ledger.void("56-r", "declined")
+        for hk, counts in (
+            (m279, {"failed": 13, "not_finished": 4}),
+            (m284, {"failed": 3, "not_finished": 5, "rejected": 2, "overturned": 1}),
+            (m286, {"failed": 6, "not_finished": 3, "suspensions": 1}),
+            (m56, {"failed": 4, "not_finished": 3}),
+            (m282, {"failed": 7, "not_finished": 9}),
+        ):
+            for name, n in counts.items():
+                getattr(self.desk, name)[hk] = n
+        self.desk.abuse_seen[m286] = {"suspensions": 1}
+        out = self.desk.clear([m56, m279, m282, m284, m286], self.REASON)
+        voided = {r["hotkey"]: len(r["voided"]) for r in out["miners"]}
+        self.assertEqual(voided, {m56: 0, m279: 4, m282: 0, m284: 2, m286: 1})
+        for name in ("failed", "not_finished", "rejected", "overturned", "suspensions"):
+            self.assertEqual(
+                set(getattr(self.desk, name)) & {m56, m279, m282, m284, m286}, set(), name
+            )
+        self.assertNotIn(m286, self.desk.abuse_seen)
+        self.assertEqual(
+            next(o.void for o in self.ledger.outcomes if o.job == "56-r"),
+            "declined",
+            "first reason kept",
+        )
+
+    def test_post_operator_clear_takes_the_bearer_token(self) -> None:
+        self.seeded()
+        server = serve(
+            self.desk,
+            "127.0.0.1",
+            0,
+            token=TOKEN,
+            validator_hotkey=VALIDATOR.ss58_address,
+            verify=btauth.verify,
+            close_hour=lambda: None,
+        )
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_address[1]}/v1/operator/clear"
+
+        def post(body: dict[str, Any], token: str | None = TOKEN) -> tuple[int, dict[str, Any]]:
+            headers = {"Content-Type": "application/json"}
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+            req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:  # noqa: S310
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read() or b"{}")
+
+        self.assertEqual(post({"hotkeys": [A], "reason": "x"}, token=None)[0], 401)
+        self.assertEqual(post({"hotkeys": A, "reason": "x"})[0], 400)
+        self.assertEqual(post({"hotkeys": [A], "reason": "x", "before_ms": "soon"})[0], 400)
+        status, out = post({"hotkeys": [A], "reason": self.REASON})
+        self.assertEqual(status, 200, out)
+        self.assertEqual(
+            sorted(v["kind"] for v in out["miners"][0]["voided"]), ["gate", "reject", "timeout"]
+        )

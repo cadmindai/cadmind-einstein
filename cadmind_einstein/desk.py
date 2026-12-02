@@ -117,6 +117,7 @@ cohort to the formula over ``ramp_days``."""
 
 from __future__ import annotations
 
+import calendar
 import contextlib
 import json
 import logging
@@ -331,6 +332,27 @@ PENDING_RETRY_S = 900
 NOTE_MAX = 300
 """the miner's contact note on a key request, at most (characters)"""
 REASON_MAX = 500
+CLEAR_KINDS = ("gate", "timeout", "reject")
+"""what :meth:`Desk.clear` voids unless told otherwise: the client-lane failures a miner can suffer
+for the network's faults (a gate that was wrong, a deadline the network's own work ate, a brief that
+had nothing to build)"""
+CLEARABLE_KINDS = (*CLEAR_KINDS, "copy")
+"""what it may be asked to void: a copy verdict too, only by name -- copying is the one failure
+that is a miner's own"""
+CLEARED_COUNTERS = (
+    "rejected",
+    "overturned",
+    "copied",
+    "failed",
+    "not_finished",
+    "suspensions",
+    "admission_failed",
+    "strikes",
+)
+"""the per-hotkey failure counters :meth:`Desk.clear` zeroes (with ``abuse_seen``): never
+``assigned`` (work handed out, of which a failure ratio is taken -- with the failures at 0 it reads
+0), ``delivered``, ``improved`` or ``improvements_accepted``"""
+CLEAR_MAX_HOTKEYS = 64
 """an operator's reason for a refusal or a revocation, at most (characters)"""
 PENDING_MESSAGE = (
     "Your request to mine with your agent key is on the waitlist for the subnet team's approval "
@@ -2380,6 +2402,92 @@ class Desk:
             }
         self.tick()
         return out
+
+    def clear(
+        self,
+        hotkeys: Iterable[str],
+        reason: str,
+        *,
+        before_ms: int = 0,
+        kinds: Iterable[str] = CLEAR_KINDS,
+    ) -> dict[str, Any]:
+        """The operator clears miners' failure record (failures the network caused, not the miners):
+        for each hotkey,
+
+        - every client-lane outcome of these ``kinds`` that did not pass and ended before
+          ``before_ms`` (now when 0) is made VOID, at any age the ledger holds -- it counts for
+          nothing in the rating, the weight and the record, stays on file with the reason, and a
+          published report recomputes the same way (the void of :meth:`void`, beyond one job's
+          rejections);
+        - the lifetime failure counters (`CLEARED_COUNTERS`) are zeroed and the abuse policy's marks
+          (``abuse_seen``) forgotten, so no strike follows from them; the stats' frozen day rows
+          before ``before_ms`` lose their timeouts;
+        - passes, deliveries, improvement tries, ``assigned``, a current block and the key are never
+          touched.
+
+        Answers, per hotkey, what was voided and what each counter read before."""
+        why = _clean(reason, REASON_MAX)
+        if not why:
+            raise DeskError("a clear says why, for the record")
+        hks = list(dict.fromkeys(str(h).strip() for h in hotkeys if str(h or "").strip()))
+        if not hks:
+            raise DeskError("name the hotkeys to clear")
+        if len(hks) > CLEAR_MAX_HOTKEYS:
+            raise DeskError(f"at most {CLEAR_MAX_HOTKEYS} hotkeys at once")
+        kinds = tuple(dict.fromkeys(str(k) for k in kinds))
+        if not kinds or any(k not in CLEARABLE_KINDS for k in kinds):
+            raise DeskError(f"kinds are some of {', '.join(CLEARABLE_KINDS)}")
+        now = self.now_ms()
+        before = int(before_ms or 0) or now
+        if before > now:
+            raise DeskError("before_ms is in the future")
+        out: list[dict[str, Any]] = []
+        with self._mut():
+            for hk in hks:
+                done = self.ledger.void_failures(
+                    hk, f"operator clear: {why}", kinds, before_ms=before, at_ms=now
+                )
+                counters = {name: int(getattr(self, name).pop(hk, 0)) for name in CLEARED_COUNTERS}
+                seen = self.abuse_seen.pop(hk, None)
+                days = self._clear_day_timeouts(hk, before)
+                m = self.miners.get(hk)
+                out.append(
+                    {
+                        "hotkey": hk,
+                        "voided": [
+                            {"job": o.job, "kind": o.kind, "ended_ms": o.ended_ms}
+                            for o in sorted(done, key=lambda o: (o.ended_ms, o.job))
+                        ],
+                        "counters_before": {k: v for k, v in counters.items() if v},
+                        "abuse_seen_cleared": bool(seen),
+                        "day_rows_cleared": days,
+                        "blocked_until_ms": int(m.blocked_until_ms) if m is not None else 0,
+                    }
+                )
+        for row in out:
+            self.log(
+                f"miner {row['hotkey']}: failures cleared by the operator"
+                f" ({len(row['voided'])} voided,"
+                f" counters {row['counters_before'] or 'already 0'}): {why}"
+            )
+        return {"reason": why, "before_ms": before, "kinds": list(kinds), "miners": out}
+
+    def _clear_day_timeouts(self, hotkey: str, before_ms: int) -> int:
+        """Inside a mutation: the stats' frozen day rows (`stats.MinerStats.roll`) of ``hotkey`` for
+        days before ``before_ms`` lose their timeouts (the only failure a day row counts). Answers
+        how many rows changed."""
+        if self.store is None:
+            return 0
+        changed = 0
+        for key, row in self.store.items("miner_day").items():
+            day, _, hk = key.partition("/")
+            if hk != hotkey or not int(row.get("timeouts") or 0):
+                continue
+            if calendar.timegm(time.strptime(day, "%Y-%m-%d")) * 1000 >= before_ms:
+                continue
+            self.store.put("miner_day", key, {**row, "timeouts": 0})
+            changed += 1
+        return changed
 
     def void(self, job_id: str, reason: str, kind: str = "reject") -> dict[str, Any]:
         """The operator voids every rejection of a client job (a miner rightly
