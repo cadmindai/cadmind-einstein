@@ -7,6 +7,14 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.35] - 2026-12-06
+
+### Fixed
+
+- **The improvement hand-out never waits for the base vote.** Made after 0.6.34 was tagged and first released
+  here: when the delivered version's fresh vote cannot be had at once, the lane's level and notes are served
+  straight away (see 0.6.34).
+
 ### Added
 
 - **The local fetch asks the platform for a stored copy first.** `fetch_to_workspace` now asks the platform whether
