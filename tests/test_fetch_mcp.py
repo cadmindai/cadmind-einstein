@@ -111,10 +111,14 @@ def loopback_only(host: str, port: int) -> str:
 
 
 class Platform:
-    """The platform's upload route, recording what it was sent."""
+    """The platform's upload route, recording what it was sent (`calls`), and its stored-copy route
+    (`asked`): a copy of each url in `held`, 404 for any other, or for all when `old` (a platform
+    from before the route)."""
 
-    def __init__(self, status: int = 200) -> None:
+    def __init__(self, status: int = 200, old: bool = False) -> None:
         self.calls: list[tuple[str, dict[str, str], dict[str, Any]]] = []
+        self.asked: list[tuple[str, dict[str, str], dict[str, Any]]] = []
+        self.held: set[str] = set()
         self.extra: dict[str, Any] = {}
         fake = self
 
@@ -125,6 +129,26 @@ class Platform:
             def do_POST(self) -> None:
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n))
+                if self.path.endswith("/stored"):
+                    fake.asked.append((self.path, dict(self.headers), body))
+                    hit = not old and body.get("url") in fake.held
+                    out = (
+                        {
+                            "path": f"assets/{body['save_as']}",
+                            "sha256": "cd" * 32,
+                            "via": "library",
+                            "answer": f"stored assets/{body['save_as']} (stored copy 2026-10-09)",
+                        }
+                        if hit
+                        else {"error": "not found"}
+                    )
+                    data = json.dumps(out).encode()
+                    self.send_response(200 if hit else 404)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 fake.calls.append((self.path, dict(self.headers), body))
                 if status != 200:
                     out = {"error": "the fetch budget is spent", "code": "x"}
@@ -299,6 +323,43 @@ class TestTheTool(unittest.TestCase):
         self.assertEqual(body["url"], self.base + "/ds.pdf")  # the final url, after the redirect
         self.assertEqual((body["save_as"], body["content_type"]), ("ds", "application/pdf"))
         self.assertRegex(body["retrieved"], r"^\d{4}-\d{2}-\d{2}$")
+
+    def test_a_stored_copy_is_asked_for_first_and_spares_the_download(self) -> None:
+        url = self.base + "/ds.pdf"
+        self.platform.held = {url}
+        got = self.call(self.server, workspace="ag-0123", url=url, save_as="ds.pdf")
+        self.assertNotIn("isError", got)
+        self.assertEqual(got["content"][0]["text"], "stored assets/ds.pdf (stored copy 2026-10-09)")
+        path, headers, body = self.platform.asked[0]
+        self.assertEqual(path, "/api/agent/workspaces/ag-0123/stored")
+        self.assertEqual(headers["Authorization"], "Bearer cma_secret")
+        self.assertEqual(body, {"url": url, "save_as": "ds.pdf"})
+        self.assertEqual(self.platform.calls, [])  # nothing downloaded, nothing uploaded
+
+    def test_no_stored_copy_or_an_older_platform_downloads_and_uploads_as_before(self) -> None:
+        old = Platform(old=True)
+        self.addCleanup(old.srv.shutdown)
+        old.held = {self.base + "/ds.pdf"}
+        old.extra = self.platform.extra = {"answer": "stored assets/ds: pdf"}
+        for platform in (self.platform, old):
+            with self.subTest(old=platform is old):
+                server = Server(platform.url, "cma_secret", resolver=loopback_only)
+                got = self.call(
+                    server, workspace="ag-0123", url=self.base + "/ds.pdf", save_as="ds"
+                )
+                self.assertNotIn("isError", got)
+                self.assertEqual(len(platform.asked), 1)
+                self.assertEqual(platform.calls[0][0], "/api/agent/workspaces/ag-0123/upload")
+                self.assertEqual(base64.b64decode(platform.calls[0][2]["data_base64"]), PDF)
+
+    def test_a_url_the_download_would_refuse_is_never_named_to_the_platform(self) -> None:
+        for url in ("http://10.0.0.1/x", "file:///etc/passwd", "http://user:pw@example.com/x"):
+            with self.subTest(url=url):
+                got = self.call(
+                    Server(self.platform.url, "k"), workspace="ag-1", url=url, save_as="x"
+                )
+                self.assertTrue(got["isError"])
+        self.assertEqual((self.platform.asked, self.platform.calls), ([], []))
 
     def test_the_platforms_short_answer_is_what_the_agent_reads(self) -> None:
         self.platform.extra = {"answer": "stored assets/ds.pdf: pdf, 9 bytes, sha256 " + "ab" * 32}

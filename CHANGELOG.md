@@ -7,6 +7,15 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The local fetch asks the platform for a stored copy first.** `fetch_to_workspace` now asks the platform whether
+  it already holds the document at that exact address (`POST /api/agent/workspaces/{ws}/stored`). A held copy is
+  put in the workspace at once, with its date, with no download and no fetch of the workspace's budget spent; when
+  none is held, or the platform is older than the route or slow to answer, the document is downloaded and
+  uploaded as before. An address the download would refuse (not http(s), credentials in it, a private address) is
+  never sent to the platform.
+
 ## [0.6.34] - 2026-12-02
 
 ### Fixed

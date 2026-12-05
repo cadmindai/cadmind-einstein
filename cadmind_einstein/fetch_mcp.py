@@ -59,6 +59,9 @@ CONNECT_S = 5.0
 TIMEOUT_S = 20.0
 MAX_REDIRECTS = 5
 UPLOAD_TIMEOUT_S = 120.0
+STORED_TIMEOUT_S = 30.0
+"""How long the platform is given to answer whether it holds a stored copy; past it the document
+is downloaded as if it held none."""
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 USER_AGENT = (
     f"cadmind-einstein-miner/{__version__} "
@@ -263,6 +266,53 @@ def upload(platform: str, key: str, workspace: str, got: Download, save_as: str)
     return out if isinstance(out, dict) else {"answer": out}
 
 
+def stored(
+    platform: str, key: str, workspace: str, url: str, save_as: str
+) -> dict[str, Any] | None:
+    """The platform's stored copy of ``url``, put in the workspace as a fetch stores it, and its
+    answer; None when it holds none. Asked before a download: a document another job already
+    fetched is not downloaded and uploaded again, and no fetch of the workspace's budget is spent
+    on it. None as well for a platform older than the route, one that does not answer in time, or
+    any refusal: the document is then downloaded as before, and a real refusal (a spent budget,
+    a closed workspace) is said by the upload."""
+    req = urllib.request.Request(  # noqa: S310 -- the operator's own platform URL (http/https checked)
+        f"{platform.rstrip('/')}/api/agent/workspaces/{quote(workspace, safe='')}/stored",
+        data=json.dumps({"url": url, "save_as": save_as}).encode(),
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=STORED_TIMEOUT_S) as r:  # noqa: S310
+            out = json.loads(r.read() or b"{}")
+    except (OSError, ValueError):  # an HTTPError (404: none held) is an OSError
+        return None
+    return out if isinstance(out, dict) and out.get("path") else None
+
+
+def askable(url: str, resolver: Resolver | None = None) -> bool:
+    """Whether ``url`` may be named to the platform before it is downloaded: what `download`
+    would try first, an http(s) url without credentials whose host is a public address. Anything
+    else is left to `download`, which refuses it and says why."""
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            return False
+        if parts.username or parts.password:
+            return False
+        if resolver:
+            resolver(parts.hostname, port)
+        else:
+            public_addresses(parts.hostname, port)
+    except (FetchError, ValueError, OSError):
+        return False
+    return True
+
+
 # -- the MCP server -------------------------------------------------------------------------------
 
 TOOL_SCHEMA: dict[str, Any] = {
@@ -272,7 +322,9 @@ TOOL_SCHEMA: dict[str, Any] = {
         "Download a document (a maker's product page, a datasheet, a drawing, a standard's "
         "page) from THIS builder's own internet connection and store it in the Watt workspace's "
         "assets/<save_as>, exactly as `fetch` stores one. Many sites that block the hosted "
-        "`fetch` answer this one. "
+        "`fetch` answer this one. A document the platform already holds a stored copy of is "
+        "stored from that copy at once (the answer says so, with its date), with no download and "
+        "no fetch counted. "
         "Answers the stored path, sha256, size, type and date for the `source` record (add "
         'fetched_by = "builder"), and the text of an HTML or text page; a stored PDF is read with '
         "read_file (by pages). Public http(s) addresses only, 8 MB at most, 20 s. One fetch of the "
@@ -370,6 +422,10 @@ class Server:
         ws, url, save_as = args.get("workspace"), args.get("url"), args.get("save_as")
         if not all(isinstance(x, str) and x for x in (ws, url, save_as)):
             raise FetchError(f"{TOOL} takes workspace, url and save_as (strings)")
+        if askable(str(url), self.fences["resolver"]):
+            held = stored(self.platform, self.key, str(ws), str(url), str(save_as))
+            if held is not None:
+                return held
         got = download(str(url), **self.fences)
         out = upload(self.platform, self.key, str(ws), got, str(save_as))
         if got.final_url != got.url:
