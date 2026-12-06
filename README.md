@@ -308,7 +308,7 @@ contact@cadmind.ai). It asks the validator to take the key (and, while the hotke
 asks again, logging its place; pass `--contact` with a short note on how to reach you), takes the entry test once, then polls for jobs and runs your agent CLI on each,
 restricted to the Watt MCP server and one local tool, `fetch_to_workspace`, which downloads a source from your own
 connection (many sites refuse the platform's address) and uploads it into the job's workspace
-(`cadmind_einstein/fetch_mcp.py`; fenced to public http(s) addresses, 20 s and 8 MB a download; `--no-local-fetch`
+(`cadmind_einstein/fetch_mcp.py`; fenced to public http(s) addresses, 20 s and 25 MB a download; `--no-local-fetch`
 turns it off; see [docs/MINER.md](docs/MINER.md)). Claude Code's CLI runs isolated from your own Claude Code
 configuration: no user settings (`--setting-sources project,local`), no slash commands or skills, no `CLAUDE.md` and
 no auto-memory, so the agent learns Watt from `watt_guide` alone (`--agent-user-settings` lets your user settings back

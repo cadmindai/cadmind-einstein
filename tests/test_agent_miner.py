@@ -393,7 +393,10 @@ class TestCancelledJob(unittest.TestCase):
         self.assertEqual(order, sorted(order))
         self.assertIn("measured with `watt measure model`", said)
         self.assertNotIn("without login", said)  # no model site is named (their terms)
-        self.assertIn("A model or drawing you fetch is measured, never ignored.", said)
+        self.assertIn("A model or drawing you fetch is measured, never ignored:", said)
+        # a drawing with no text layer is seen as a page; a zipped model is fetched as it is
+        self.assertIn("looked at with `view_image` and `page` (and `crop` to zoom)", said)
+        self.assertIn("a maker's model published as a zip is fetched as it is", said)
         self.assertIn("The `photos` topic of `watt_guide` says where to look", said)
         self.assertIn("the geometry of a product the device must fit is not left for later", said)
         self.assertIn(

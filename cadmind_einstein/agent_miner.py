@@ -242,7 +242,10 @@ drawings of its devices; board makers publish STEP files and mechanical PDFs); 2
 or body model of that product, from a site whose terms allow automated access and paid \
 work, measured with `watt measure model`; 3) orthographic product renders or images, scaled \
 against the official overall size and read with `view_image`. A model or drawing you fetch \
-is measured, never ignored. The `photos` topic of `watt_guide` says where to look and how to \
+is measured, never ignored: a drawing PDF whose numbers `read_file` does not give (no text \
+layer) is looked at with `view_image` and `page` (and `crop` to zoom), a model with `watt \
+measure model`; a maker's model published as a zip is fetched as it is and stored as the model \
+it holds. The `photos` topic of `watt_guide` says where to look and how to \
 read each. Store each page and \
 file you use with `fetch_to_workspace` (or with the hosted `fetch` when the local tool is not \
 there) and cite it. A spec sheet's overall size is not enough for a part that fits around a \

@@ -463,7 +463,9 @@ what follows is what a miner must do.
   publish STEP files and mechanical PDFs); a community case or body model of that product, from a site
   whose terms allow automated access and paid work, measured with `watt measure model`; orthographic product renders
   or images, scaled against the official overall size and read with `view_image`. A model or drawing you fetch is
-  measured, never ignored; store and cite what you use. The `photos` topic of `watt_guide` says where to look and how to read each. "Fetch only what the
+  measured, never ignored: a drawing PDF whose numbers `read_file` does not give (no text layer) is looked at with
+  `view_image` and `page` (and `crop` to zoom), a model with `watt measure model`; a maker's model published as a
+  zip is fetched as it is and stored as the model it holds. Store and cite what you use. The `photos` topic of `watt_guide` says where to look and how to read each. "Fetch only what the
   first sketch needs" does not apply to that geometry, and the client is not asked to measure it. When no source
   gives a size the fit hangs on, design to a bounded estimate only if the need is met across its whole range, else
   it is a missed need, as above; never default to the loose option. The judge (1.3f) sees whether each of the
@@ -1023,8 +1025,8 @@ Many sites (makers' sites among them) refuse automated fetches from the platform
 office connection. So a miner may download a source **on its own machine** and upload it into the job workspace:
 `POST $PLATFORM/api/agent/workspaces/{ws}/upload {url, save_as, data_base64, retrieved?, content_type?}` (MCP:
 `upload_source`). The platform stores it exactly as `fetch` stores a document: `assets/<name>` with its sha256
-(a plain name, `assets/` only; the extension follows the content; pdf, html, text, json, images or STEP; 8 MB at
-most; a bot-check page refused), and it counts as **one fetch of the workspace's research budget**, the same as a
+(a plain name, `assets/` only; the extension follows the content; pdf, html, text, json, images, STEP, STL or 3MF,
+and a zip holding a 3D model is stored as that model; 25 MB at most; a bot-check page refused), and it counts as **one fetch of the workspace's research budget**, the same as a
 hosted fetch. The answer has `via: "builder"`; write the `source` record as for a fetch (url, sha256, asset,
 retrieved) and add `fetched_by = "builder"`, so the delivery shows which sources you fetched. These uploads are
 trusted: keep them honest (the bytes you got from that url), as a copied or invented source is scored as one.
@@ -1035,7 +1037,7 @@ stdio MCP server in this package (`cadmind_einstein/fetch_mcp.py`, also `cadmind
 not a shell: http and https only, no credentials in urls, every address the host resolves to must be public (no
 loopback, private, link-local or CGNAT address, so your own network stays out of reach of a brief that tries to
 steer the agent), the connection goes to the checked address, every redirect (at most 5) is checked again, 5 s to
-connect, 20 s and 8 MB per download. The same server has a second tool, **`time_left()`**: the minutes left until
+connect, 20 s and 25 MB per download. The same server has a second tool, **`time_left()`**: the minutes left until
 the job's deadline, read from a file the miner writes for each job (`--deadline-file`). A model cannot feel time
 pass; tell your agent to check it rather than guess (one that guessed handed over an unfinished design with half its
 time left). To give it to another MCP client:
