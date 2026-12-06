@@ -2783,9 +2783,10 @@ class Desk:
     def reject(self, hotkey: str, job_id: str, category: str, message: str) -> dict[str, Any]:
         """The agent declines the assignment (the scope guide: not allowed, or not capable), with
         a message the client reads if the job ends declined. The job goes to a second miner, which
-        decides on its own and is not shown the first one's message. A job whose client asked not
-        to be asked questions is never declined for a need: the builder assumes, records it and
-        delivers.
+        decides on its own and is not shown the first one's message. On a job whose client asked not
+        to be asked questions the builder assumes and records what it can; a need the client asked
+        for that no device can keep is declined here as not capable (Watt refuses a delivery that
+        leaves it unmet, W0249), with what could be built instead.
 
         **An improvement job**: the miner rejects the device, and only BEFORE it accepts the job
         (409 ``improvement_accepted`` after: an accepted try ends with a result or a failure,

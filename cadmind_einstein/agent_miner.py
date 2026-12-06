@@ -458,9 +458,12 @@ on, because = why; for a size, count or position you could not source, the range
 for), and build it. The client sees each one on the result and can always ask for a change, so \
 your final lines name every assumption plainly. Never write by = "client", an answer or a quote \
 the client did not send. An uncertainty stays in the model as the range you assumed, never \
-deleted to clear a check. A need that no option you can build keeps is decided the same way: \
-build the option closest to it, record the decision with misses = ["<need>"] and its reason, and \
-say so first in your final lines; do not REJECT for it. Still call `client_answers` after each \
+deleted to clear a check. A need the client asked for is built: look for every option that \
+keeps it. Watt refuses a design that leaves such a need unmet on a job like this (W0249), so do \
+not record it as a miss and deliver; when no device can keep the need, end with \
+REJECT not-capable: <which need, why, and what could be built instead>. Only where Watt does not \
+refuse it (an older deployment) is the closest option built, with misses = ["<need>"], its \
+reason, and said first in your final lines. Still call `client_answers` after each \
 `watt` command: a change the client sends mid-job arrives there (brief/change-*.md), and so does \
 a photo (brief/photo-*: look at it with `view_image`) or a 3D file of their own part \
 (brief/model-*: measured with Watt, never viewed, fetched or copied; the `photos` topic of \

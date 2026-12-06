@@ -421,14 +421,24 @@ what follows is what a miner must do.
 
 ### Deliver what you can, and find the data
 
+- **Show the use, and the rating.** The client's own loose thing (a phone, a card, a plug: a world record with
+  `loose = true`) is brought to the finished device by an act of use, `asm.step(n, "<what the client does>",
+  holds=[...], path=Path(...), use=True)`, placed last: Watt reads the path from beyond the device with every
+  part and neighbour in place (W0708 until it is declared). A need for a performance a bought part gives (range,
+  torque, pressure, runtime) is proven by its rating: state it in `[hardware.<id>.rated]` with its cite (a part
+  lookup's answer gives the ready line) and compare it with `Rated(rating=..., least= | most= | within=...)`
+  (`watt describe Rated`).
 - **Build the part you can; only the client trades a need away.** When part of a request cannot be delivered
   (beyond what Watt can check, or a product no one can source), build everything that can be delivered without
   giving up a need, and make the missing part an open client decision whose option leaves it out and says so
   (`misses = ["<need>"]`). When the client can be asked, it stays open and you deliver the rest. When the job is
-  `no_questions`, once you have checked that no option you can build keeps the need, build the closest option,
-  record the decision as yours (`by = "agent"`, `status = "decided"`, with `misses` and its reason; Watt's W0240
-  accepts it on such a job), say so first in your final lines and deliver. Reject only when nothing in
-  the request can be delivered. A client's "you may quit if it is impossible" allows leaving out the impossible
+  `no_questions`, nobody can give the need up for the client: Watt refuses a delivery that leaves a need the
+  client asked for unmet (W0249; W0250 when a recorded miss is deleted with nothing said of what now meets it), and
+  the gate with it. Build the need: check every option you can build, buy or split. When no device can keep it,
+  end with `REJECT not-capable: <which need, why, and what could be built instead>`; the job is declined, not
+  failed, and the client reads your message. (A deployment with that refusal off accepts the closest option as
+  your own decision, `by = "agent"`, `status = "decided"`, with `misses` and its reason, said first in your final
+  lines.) Otherwise reject only when nothing in the request can be delivered. A client's "you may quit if it is impossible" allows leaving out the impossible
   part, not the rest. `misses` is only for what can be neither built nor bought: a bought part in a printed holder
   is buildable. Firmware and software are out of scope: never a requirement, a decision or a miss.
 - **Too big for one round: sub-projects.** When the parts, controls and tests are more than your time builds and
@@ -465,7 +475,9 @@ what follows is what a miner must do.
   or images, scaled against the official overall size and read with `view_image`. A model or drawing you fetch is
   measured, never ignored: a drawing PDF whose numbers `read_file` does not give (no text layer) is looked at with
   `view_image` and `page` (and `crop` to zoom), a model with `watt measure model`; a maker's model published as a
-  zip is fetched as it is and stored as the model it holds. Store and cite what you use. The `photos` topic of `watt_guide` says where to look and how to read each. "Fetch only what the
+  zip is fetched as it is and stored as the model it holds. Store and cite what you use. A size of the client's
+  thing that stays your own guess is tested wider than you wrote it (at least ±5 %, W0446): cite a drawing, a
+  model or a standard and it is read as written. The `photos` topic of `watt_guide` says where to look and how to read each. "Fetch only what the
   first sketch needs" does not apply to that geometry, and the client is not asked to measure it. When no source
   gives a size the fit hangs on, design to a bounded estimate only if the need is met across its whole range, else
   it is a missed need, as above; never default to the loose option. The judge (1.3f) sees whether each of the

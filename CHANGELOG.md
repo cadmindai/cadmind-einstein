@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.36] - 2026-12-06
+
 ### Added
 
 - **A final pass before the submit (on by default).** After the builder's `DONE`, with time left, the reference
@@ -24,6 +26,13 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- **A need the client asked for is built, or the job is declined: never delivered as a recorded miss on a job whose
+  client cannot be asked.** Watt now refuses such a delivery (W0249, and W0250 for a recorded miss deleted with
+  nothing said), and the gate with it, so the no-questions prompt no longer says "do not REJECT for it": the builder
+  builds the need, and when no device can keep it ends with `REJECT not-capable: <which need, why, and what could
+  be built instead>`. **Update before the platform turns the refusal on:** an older miner's builder follows the
+  old line and its delivery fails the gate. `docs/MINER.md` also says how a use step (`use=True`), a rating
+  (`Rated`) and a guessed size read wider (W0446) work.
 - When the builder's deadline changes during a job (the reserve for the rounds after the build ends, or a round
   starts), the deadline in the MCP configuration is rewritten with the one in `time_left`, so every `watt` answer
   of the next run says the same minutes left.
