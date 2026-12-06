@@ -18,7 +18,7 @@ server-side fetch would be (the agent may be steered to ask for anything):
   each in turn until one answers: a host whose IPv6 address comes first is still reached over IPv4
   when this machine's IPv6 has no route (``Network is unreachable``, 2026-10-19..21);
 - every redirect (at most 5) is checked again;
-- 5 s to connect, 20 s for the whole download, and the platform's 8 MB document cap.
+- 5 s to connect, 20 s for the whole download, and the platform's 25 MB document cap.
 
 Two more tools only read: ``time_left()`` (the job's deadline, from the file the miner writes) and
 ``research_sources(workspace)`` (the workspace's stored sources with the number of values citing
@@ -66,7 +66,7 @@ the number of values that cite it, the stored files no source declares, and the 
 client's things that are estimates -- so the builder reconciles what it researched with the spec
 before it builds (a builder's stored source or note often held the right fact while the design
 used another)."""
-MAX_BYTES = 8_000_000
+MAX_BYTES = 25_000_000
 """The platform's document cap (the hosted fetch's): larger is refused before it is uploaded."""
 CONNECT_S = 5.0
 TIMEOUT_S = 20.0
@@ -333,15 +333,16 @@ TOOL_SCHEMA: dict[str, Any] = {
     "title": "Fetch a document from this builder's own connection",
     "description": (
         "Download a document (a maker's product page, a datasheet, a drawing, a standard's "
-        "page) from THIS builder's own internet connection and store it in the Watt workspace's "
+        "page, a product's 3D model as STEP, STL or 3MF, or a zip holding one) from THIS "
+        "builder's own internet connection and store it in the Watt workspace's "
         "assets/<save_as>, exactly as `fetch` stores one. Many sites that block the hosted "
         "`fetch` answer this one. A document the platform already holds a stored copy of is "
         "stored from that copy at once (the answer says so, with its date), with no download and "
         "no fetch counted. "
         "Answers the stored path, sha256, size, type and date for the `source` record (add "
         'fetched_by = "builder"), and the text of an HTML or text page; a stored PDF is read with '
-        "read_file (by pages). Public http(s) addresses only, 8 MB at most, 20 s. One fetch of the "
-        "workspace's budget, as `fetch`."
+        "read_file (by pages; a page with no text: view_image with page). Public http(s) "
+        "addresses only, 25 MB at most, 20 s. One fetch of the workspace's budget, as `fetch`."
     ),
     "inputSchema": {
         "type": "object",

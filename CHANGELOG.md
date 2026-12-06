@@ -27,6 +27,10 @@ All notable changes to this project are listed here. The format follows
 - When the builder's deadline changes during a job (the reserve for the rounds after the build ends, or a round
   starts), the deadline in the MCP configuration is rewritten with the one in `time_left`, so every `watt` answer
   of the next run says the same minutes left.
+- **A drawing's page and a zipped model are sources a builder can use.** The prompt says how: a drawing PDF whose
+  numbers `read_file` does not give is looked at with `view_image` and `page` (and `crop`), and a maker's model
+  published as a zip is fetched as it is (the platform stores the model it holds) and measured with `watt measure
+  model`. `fetch_to_workspace` takes up to 25 MB a download, the platform's document cap (it was 8 MB).
 
 ## [0.6.35] - 2026-12-06
 
