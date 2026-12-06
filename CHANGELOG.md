@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.38] - 2026-12-06
+
 ### Fixed
 
 - **A review bundle the platform gave up making frees its miner in about 2 hours, not 26.** The platform's
