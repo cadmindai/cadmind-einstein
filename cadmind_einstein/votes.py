@@ -106,6 +106,8 @@ RETRY_FIRST_S = 60.0
 RETRY_MAX_S = 3600.0
 BUNDLE_WAIT_S = 24 * 3600.0
 """how long a delivery's bundle may stay unready before its review is dropped"""
+BUNDLE_FAILED = "failed"
+"""the platform's state of a bundle it gave up making: final, each answer of it counts as a try"""
 PARTS_WAIT_S = 5 * 24 * 3600.0
 """how long the vote on a delivery that waits for its parts is deferred: past it, the device is
 judged as it stands"""
@@ -298,6 +300,10 @@ class Reviewer:
                     wait_s=RETRY_FIRST_S,
                 )
         if not got.get("ready"):
+            if got.get("state") == BUNDLE_FAILED:
+                # final on the platform (asked again, it is not made again): counted, so the review
+                # is dropped in about 2 h of retries, not after a day's wait
+                return self._later(row, "bundle failed on the platform")
             waited_from = max(int(row["queued_ms"]), int(row.get("parts_ms") or 0))
             if self.now_ms() - waited_from > BUNDLE_WAIT_S * 1000:
                 return self._later(row, f"no bundle after {BUNDLE_WAIT_S / 3600:g} h")

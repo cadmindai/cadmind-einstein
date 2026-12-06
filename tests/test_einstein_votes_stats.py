@@ -200,6 +200,8 @@ class BundlePlatform(FakePlatform):
     def __init__(self) -> None:
         super().__init__()
         self.not_ready = 0
+        self.not_ready_state = "running"
+        """the state a bundle not ready is in: the platform's ``failed`` is final, never remade"""
         self.bundle = make_bundle()
         self.asked: list[tuple[str, str]] = []
 
@@ -207,7 +209,7 @@ class BundlePlatform(FakePlatform):
         self.asked.append((job, audience))
         if self.not_ready > 0:
             self.not_ready -= 1
-            return {"ready": False, "state": "running", "retry_s": 30}
+            return {"ready": False, "state": self.not_ready_state, "retry_s": 30}
         b = read_bundle(self.bundle)
         return {
             "ready": True,
@@ -531,6 +533,33 @@ class ReviewRig(unittest.TestCase):
 
 
 class TestReviewerShadow(ReviewRig):
+    def test_a_failed_bundle_is_counted_and_the_review_dropped_in_about_two_hours(self) -> None:
+        # the platform's ``failed`` is final (its `want` leaves the row alone): no wait of a day
+        self.p.not_ready, self.p.not_ready_state = 100, "failed"
+        self.deliver()
+        got = []
+        for _ in range(12):
+            got.append(self.reviewer.pass_once())
+            (row,) = self.reviewer.queue()
+            if row["state"] != "pending":
+                break
+            self.clock.t = row["next_ms"] / 1000  # asked again when it is due
+        self.assertEqual(got, ["pending"] * 7 + ["failed"])
+        self.assertEqual(row["state"], "failed")
+        self.assertEqual(row["tries"], 8)
+        self.assertIn("bundle failed", row["why"])
+        self.assertLess(self.clock.t * 1000 - row["queued_ms"], 3 * 3600 * 1000)
+        self.assertEqual(self.model.samples, 0)
+
+    def test_a_bundle_still_rendering_waits_without_counting(self) -> None:
+        self.p.not_ready = 100
+        self.deliver()
+        for _ in range(10):
+            self.assertEqual(self.reviewer.pass_once(), "pending")
+            self.clock.t += 3600
+        (row,) = self.reviewer.queue()
+        self.assertEqual((row["state"], row["tries"]), ("pending", 0))
+
     def test_a_delivery_is_reviewed_once_signed_published_and_not_scored(self) -> None:
         self.p.not_ready = 1
         hk = self.deliver()

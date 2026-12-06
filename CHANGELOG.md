@@ -7,6 +7,14 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A review bundle the platform gave up making frees its miner in about 2 hours, not 26.** The platform's
+  `failed` is final: asked again with the same copy, it is not made again. Each such answer now counts as a try,
+  so after `MAX_TRIES` (about 2 hours of retries) an improvement try is reported failed with nobody scored and a
+  delivery's review is dropped. Before, it was waited on as an unready bundle for `BUNDLE_WAIT_S` (24 hours) and
+  only then counted. A bundle still queued or rendering waits as before, without counting.
+
 ## [0.6.37] - 2026-12-06
 
 ### Added

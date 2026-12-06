@@ -50,6 +50,8 @@ RETRY_FIRST_S = 60.0
 RETRY_MAX_S = 3600.0
 BUNDLE_WAIT_S = 24 * 3600.0
 """how long a result's bundle may stay unready before the try is reported without a vote"""
+BUNDLE_FAILED = "failed"
+"""the platform's state of a bundle it gave up making: final, each answer of it counts as a try"""
 REPORT_TRIES = 30
 NS, REF_NS = "improvement", "improvement-ref"
 OFFER, NOT_BETTER, FAILED = "offer", "not_better", "failed"
@@ -277,6 +279,10 @@ class ImprovementBook:
         if rv.spend is not None and not rv.spend.allow():
             raise _LaterError("the daily spend cap is reached", count=False, wait_s=3600)
         if not got.get("ready"):
+            if got.get("state") == BUNDLE_FAILED:
+                # final on the platform (asked again, it is not made again): counted, so the try is
+                # reported in about 2 h of retries, not after a day's wait
+                raise _LaterError("bundle failed on the platform", count=True)
             if self.now_ms() - int(row.get("ended_ms") or 0) > BUNDLE_WAIT_S * 1000:
                 raise _LaterError("no bundle in time", count=True)
             wait = float(got.get("retry_s") or RETRY_FIRST_S)

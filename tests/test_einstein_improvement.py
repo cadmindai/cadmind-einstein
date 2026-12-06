@@ -19,7 +19,7 @@ from unittest import mock
 
 from cadmind_einstein.agent_miner import outcome
 from cadmind_einstein.desk import IMPROVEMENT_ASK_S, IMPROVEMENT_PAUSE_S, Desk, DeskError, Job
-from cadmind_einstein.improvement import RETRY_FIRST_S
+from cadmind_einstein.improvement import RETRY_FIRST_S, RETRY_MAX_S
 from cadmind_einstein.models import Prices, Spend
 from cadmind_einstein.platform import PlatformError
 from cadmind_einstein.scoring import HOUR_MS, JobOutcome, Ledger, changes_of
@@ -674,6 +674,35 @@ class TestTheJudgeFilter(Rig):
         self.assertEqual(self.drain(), ["pending"])
         self.clock.t += 31
         self.assertEqual(self.drain(), ["reported"])
+
+    def test_a_failed_bundle_is_counted_and_frees_the_miner_in_about_two_hours(self) -> None:
+        # the platform's ``failed`` is final: asked again with the same copy it is never remade
+        self.p.device()
+        tid = self.tried(A)
+        self.p.not_ready, self.p.not_ready_state = 100, "failed"
+        start = self.clock.t
+        got = []
+        for _ in range(12):
+            got += self.drain()
+            if got and got[-1] == "reported":
+                break
+            (row,) = self.desk.improvement_book.rows()
+            self.clock.t = int(row["next_ms"]) / 1000  # asked again when it is due
+        self.assertEqual(got.count("pending"), 7)
+        self.assertEqual(got[-1], "reported")
+        self.assertLess(self.clock.t - start, 3 * 3600)
+        self.assertEqual(self.tries(), [])  # the platform's side, not the miner's: nobody is scored
+        self.assertEqual(self.p.results[tid][0]["outcome"], "failed")
+        self.assertIn("bundle failed", self.p.results[tid][0]["why"])
+
+    def test_a_bundle_still_rendering_waits_a_day_without_counting(self) -> None:
+        self.p.device()
+        self.tried(A)
+        self.p.not_ready = 100
+        for _ in range(10):
+            self.assertEqual(self.drain(), ["pending"])
+            self.clock.t += RETRY_MAX_S
+        self.assertEqual(self.p.results, {})
 
     def test_the_real_judge_votes_both_sides(self) -> None:
         model = FakeModel()  # every sample scores 2: not a level higher
