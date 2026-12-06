@@ -100,6 +100,15 @@ stay out; the empty work directory has no project or local ones), ``--settings``
 carries :data:`ISOLATION_ENV` (no ``CLAUDE.md``, no auto-memory). ``--agent-user-settings`` lets the
 user settings back in (for a provider configured there); ``--agent-arg`` flags come last and win.
 
+**Final pass** (``--final-pass on``, the default; :mod:`.final_pass`): after the agent's ``DONE``
+and before the other rounds, the agent is resumed once more with its own budget (at most
+``--final-pass-minutes``) to reread the brief as the client, name for each thing asked how the
+device could fail it in use, check each on the model with Watt, reconcile its stored sources with
+the spec, and fix or declare what fails. The agent is told a deadline :func:`.final_pass.reserve_s`
+earlier so the pass has its time; the pass is stopped at its budget, which keeps the submit's
+reserve and room for the deliverable check, so it never pushes the job past its deadline. What it
+did is logged and written to ``logs/<job>.final-pass.json``.
+
 **Self-review** (``--self-review on``; off by default; :mod:`.self_review`): after the agent's
 ``DONE`` and before the submit, the validators' own judge (:mod:`.judge`, on the miner's own model
 key: ``--self-review-model``, ``--self-review-key-file``) reviews the built device on a review
@@ -150,6 +159,7 @@ from typing import Any
 
 from . import __spec_version__, __version__
 from . import auto_update as au
+from . import final_pass as fp
 from . import self_review as sr
 from .answers import check as answers_check
 from .cli import (
@@ -163,7 +173,7 @@ from .cli import (
 )
 from .fake_miner import ask_key, signed
 from .fetch_mcp import SERVER_NAME as FETCH_SERVER
-from .fetch_mcp import TIME_TOOL
+from .fetch_mcp import SOURCES_TOOL, TIME_TOOL
 from .fetch_mcp import TOOL as FETCH_TOOL
 from .fetch_mcp import server_config as fetch_server_config
 from .version import check_latest
@@ -248,7 +258,10 @@ file you use with `fetch_to_workspace` (or with the hosted `fetch` when the loca
 there) and cite it. A spec sheet's overall size is not enough for a part that fits around a \
 product; never default to the loose option. When no source gives a size the fit hangs on, \
 design to a bounded estimate only if the need is met across its whole range, else it is a missed \
-need, below. Never refuse for missing data alone; never guess silently.
+need, below. Never refuse for missing data alone; never guess silently. A thing of the \
+client's that the device must fit and that is no one named product comes in a spread of sizes: \
+before the spec fixes a number, find that spread (a standard, the common variants), store its \
+source and design across it.
 
 Start with `watt_guide` (brief, then primer, then scope): that is the core. Then read, with \
 `watt_guide`, each topic your device needs, before you write what it covers: the primer's Topics \
@@ -268,7 +281,9 @@ datasheet or manual over retailer listings. Fetch maker pages and datasheets wit
 sites that block the hosted `fetch` answer; its source records add fetched_by = "builder"); the \
 hosted `fetch` remains available. A site that blocks both: move on. Fetch only what the first \
 sketch needs, then build; the geometry of a product the device must fit is not left for later: \
-find it first (above).
+find it first (above). Before your first build, call `research_sources` when you have it and \
+reconcile: each stored source is cited by a value or named unused in DESIGN-NOTES.md with the \
+reason; each estimate a fit hangs on is sourced or a range.
 2. Iterate with check / build / test; edit files, never rewrite them whole. Every build, test, \
 inspect, render and report builds the whole design again (minutes on a large one): `check` is
 cheap, \
@@ -681,6 +696,7 @@ def allowed_tools(a: argparse.Namespace) -> str:
     if getattr(a, "local_fetch", True):
         tools.append(f"mcp__{FETCH_SERVER}__{FETCH_TOOL}")
         tools.append(f"mcp__{FETCH_SERVER}__{TIME_TOOL}")
+        tools.append(f"mcp__{FETCH_SERVER}__{SOURCES_TOOL}")
     tools.append(WEB_SEARCH)
     return ",".join(tools)
 
@@ -1377,6 +1393,60 @@ def start_self_review(
     return rnd
 
 
+def start_final_pass(
+    a: argparse.Namespace,
+    got: Build,
+    *,
+    job: str,
+    ws: str,
+    deadline_ms: int,
+    style: bool,
+    held_after_s: float,
+    correct: sr.Correct,
+    export: Callable[[], bytes | None],
+    status: Callable[[], Mapping[str, Any] | None],
+    tell: Callable[[int], None],
+    cancelled: Callable[[], bool],
+    log: Callable[[str], None],
+) -> fp.FinalPass | None:
+    """The final pass after the builder's run (:mod:`.final_pass`), when it is on and the builder
+    delivered: reread the brief as the client, check each need on the model, fix or declare.
+    ``got.text`` becomes the pass's text when its version is the one to submit; a cancel during
+    the pass cancels the job. None when the pass does not start (the reason is logged). Never
+    raises."""
+    if getattr(a, "final_pass", "on") != "on" or got.cancelled:
+        return None
+    kind, body = outcome(job, ws, got.text)
+    why = (
+        ("" if deadline_ms else "the job has no deadline")
+        or ("" if kind == "submit" and body.get("digest") else "the builder did not deliver")
+        or ("the platform refused a run's result" if body.get("host_refused") else "")
+        or ("a style round changes shapes only" if style else "")
+    )
+    if why:
+        log(f"{job}: final pass: skipped: {why}")
+        return None
+    rnd = fp.FinalPass(
+        job=job,
+        built_text=got.text,
+        deadline_ms=deadline_ms,
+        correct=correct,
+        export=export,
+        status=status,
+        log=log,
+        cancelled=cancelled,
+        tell=tell,
+        max_s=max(0, int(getattr(a, "final_pass_minutes", fp.DEFAULT_MAX_MIN))) * 60,
+        held_after_s=held_after_s,
+    )
+    rnd.run()
+    if rnd.text:
+        got.text = rnd.text
+    if rnd.rec.get("cancelled"):
+        got.cancelled = True
+    return rnd
+
+
 ANSWER_CHECKS = 2
 """How many times the builder is sent back to record the client's answers before the hand-over."""
 ANSWERS_MIN_LEFT_S = 5 * 60
@@ -1530,10 +1600,12 @@ def corrector(
     ws: str,
     job: str,
     watch: Any,
+    label: str = "SELF-REVIEW",
 ) -> sr.Correct:
     """The self-review's ``correct(message, budget_s)``: the builder once more with the message.
     Claude Code's session is resumed; an ``--agent-command`` agent runs again on the job's prompt
-    told that the workspace holds its delivered work (:data:`.self_review.FRESH`)."""
+    told that the workspace holds its delivered work (:data:`.self_review.FRESH`). ``label``
+    names the round in the job's log."""
 
     def correct(message: str, budget_s: float) -> tuple[str, bool]:
         stdin: str | None = None
@@ -1554,9 +1626,7 @@ def corrector(
         finally:
             watch(None)
         code = getattr(getattr(run, "proc", None), "returncode", None)
-        got.record += (
-            f"\n--- SELF-REVIEW ({int(budget_s // 60)} min) ---\n{message}\n--- answer ---\n"
-        )
+        got.record += f"\n--- {label} ({int(budget_s // 60)} min) ---\n{message}\n--- answer ---\n"
         got.record += _record(out, err, code if isinstance(code, int) else None, timed_out)
         return out, run.stopped.is_set() and not timed_out
 
@@ -1660,6 +1730,21 @@ def parser() -> argparse.ArgumentParser:
         default=sr.DEFAULT_LOOPS,
         help="further corrections while the final check finds a point still there or a new one "
         f"(default {sr.DEFAULT_LOOPS})",
+    )
+    ap.add_argument(
+        "--final-pass",
+        choices=fp.MODES,
+        default="on",
+        help="on (default): after the builder's DONE, with time left, the builder rereads the "
+        "brief as the client, checks each need on the model with Watt and fixes or declares what "
+        "fails, on its own model; off: submit as the builder ended",
+    )
+    ap.add_argument(
+        "--final-pass-minutes",
+        type=int,
+        default=fp.DEFAULT_MAX_MIN,
+        help=f"the longest final pass, in minutes (default {fp.DEFAULT_MAX_MIN}); it never runs "
+        f"shorter than {fp.PASS_MIN_S // 60} or into the time kept for the submit",
     )
     ap.add_argument(
         "--setup",
@@ -1829,17 +1914,32 @@ def main(argv: list[str] | None = None) -> int:
             work = poll()  # the deadline starts at accept
         deadline_ms = int(work.get("deadline_ms") or 0) if isinstance(work, dict) else 0
         minutes = max(10, int((deadline_ms / 1000 - time.time()) / 60) - 3) if deadline_ms else 25
-        # with the self-review, the builder is told an earlier deadline, so the round has its time
-        # (a builder still working then is told the real one and goes on)
-        reserve = sr.reserve_s(deadline_ms, time.time()) if not review_off else 0.0
+        # with the final pass or the self-review, the builder is told an earlier deadline, so the
+        # rounds have their time (a builder still working then is told the real one and goes on)
+        style = isinstance(work, dict) and bool(work.get("style"))
+        review_reserve = sr.reserve_s(deadline_ms, time.time()) if not review_off else 0.0
+        pass_reserve = (
+            fp.reserve_s(deadline_ms, time.time())
+            if getattr(la, "final_pass", "on") == "on" and not style
+            else 0.0
+        )
+        reserve = review_reserve + pass_reserve
         told_ms = deadline_ms - int(reserve * 1000) if deadline_ms else 0
         told_minutes = (
             max(10, int((told_ms / 1000 - time.time()) / 60) - 3) if deadline_ms else minutes
         )
         if reserve:
+            kept = " and ".join(
+                name
+                for name, s in (
+                    ("the final pass", pass_reserve),
+                    ("the self-review", review_reserve),
+                )
+                if s
+            )
             log(
                 f"{job}: the builder is told {told_minutes} min: {reserve / 60:.0f} min kept "
-                "for the self-review"
+                f"for {kept}"
             )
         # the job's own deadline for `time_left` (none written: it says no deadline is set)
         deadline = deadline_file(la)
@@ -1876,9 +1976,17 @@ def main(argv: list[str] | None = None) -> int:
         def watch(agent: AgentRun | None) -> None:
             on.running.update(agent=agent)
 
-        def real_deadline(path: Path | None = deadline, real: int = deadline_ms) -> None:
+        def tell(ms: int, path: Path | None = deadline) -> None:
+            """The deadline the builder is told from now on: `time_left` and every `watt` answer
+            (read by the agent's next run)."""
             if path is not None:
-                _write_private(path, str(real))
+                _write_private(path, str(ms) if ms else "")
+            with contextlib.suppress(OSError):
+                agent_key = key_file.read_text().strip()
+                _write_private(on.mcp_file, json.dumps(mcp_config(la, agent_key, key_file, ms)))
+
+        def real_deadline() -> None:
+            tell(deadline_ms)
 
         overrun = None
         if reserve and deadline is not None:
@@ -1890,6 +1998,7 @@ def main(argv: list[str] | None = None) -> int:
         on.running.update(job=job, agent=None)
         on.busy.set()
         rnd: sr.SelfReview | None = None
+        passed: fp.FinalPass | None = None
         launch_error = ""
         try:
             got = build(
@@ -1925,6 +2034,34 @@ def main(argv: list[str] | None = None) -> int:
                 job=job,
                 watch=watch,
             )
+            passed = start_final_pass(
+                la,
+                got,
+                job=job,
+                ws=ws,
+                deadline_ms=deadline_ms,
+                style=style,
+                held_after_s=float(sr.ROUND_MIN_LEFT_S) if not review_off else 0.0,
+                correct=corrector(
+                    la,
+                    got,
+                    cmd=cmd,
+                    prompt=prompt,
+                    prompt_file=prompt_file,
+                    mcp_file=on.mcp_file,
+                    work_dir=on.work_dir,
+                    ws=ws,
+                    job=job,
+                    watch=watch,
+                    label="FINAL PASS",
+                ),
+                export=functools.partial(fp.workspace_export, a.platform, agent_key, ws),
+                status=functools.partial(sr.workspace_status, a.platform, agent_key, ws),
+                tell=tell,
+                cancelled=cancel.is_set,
+                log=log,
+            )
+            got.cancelled = got.cancelled or cancel.is_set()
             rnd = start_self_review(
                 la,
                 got,
@@ -1985,6 +2122,9 @@ def main(argv: list[str] | None = None) -> int:
             log(f"rejected {job}: {code} {out}")
             return "launch"
         _write_private(out_file, got.record)
+        pass_file = logs / f"{job}.final-pass.json"
+        if passed is not None:
+            _write_private(pass_file, json.dumps(passed.summary(), indent=1, default=str))
         review_file = logs / f"{job}.self-review.json"
         if rnd is not None:
             _write_private(review_file, json.dumps(rnd.summary(), indent=1, default=str))
@@ -2014,6 +2154,11 @@ def main(argv: list[str] | None = None) -> int:
                     lambda: signed(kp, a.validator, "/v1/miners/stats", {}, a.validator_hotkey),
                     log=log,
                 )
+        if passed is not None:
+            # a record only: the pass's own table in the delivered notes, counted
+            passed.record_table()
+            _write_private(pass_file, json.dumps(passed.summary(), indent=1, default=str))
+            log(f"{job}: {passed.line()}")
         if rnd is not None and rnd.final_pending:
             # no time before the submit: the final check (a record only) runs after it
             rnd.final(after_submit=True)

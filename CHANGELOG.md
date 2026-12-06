@@ -7,6 +7,27 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A final pass before the submit (on by default).** After the builder's `DONE`, with time left, the reference
+  miner resumes it once more with its own budget: reread the brief as the client, name for each thing asked the
+  concrete way the device could fail it in use, check each on the model with Watt, reconcile the stored sources
+  with the spec, and fix or declare what fails, writing one line per need under `## Final pass` in DESIGN-NOTES.md.
+  On a job long enough for it the builder is told a deadline 18 minutes earlier; the pass keeps the submit's
+  reserve and room for the deliverable check, and is stopped at its budget. Recorded in the log and in
+  `logs/<job>.final-pass.json`. `--final-pass off` turns it off; `--final-pass-minutes` (default 30) caps it.
+- **`research_sources(workspace)`**, a third tool of the local `cadmind-fetch` server: the workspace's stored
+  sources with the number of spec values citing each, the stored files no source declares, and the sizes of the
+  client's things that are estimates. The prompt asks the builder to call it and reconcile before its first build,
+  and to find the spread of sizes a generic object of the client's comes in before the spec fixes a number
+  (457 characters added to the prompt).
+
+### Changed
+
+- When the builder's deadline changes during a job (the reserve for the rounds after the build ends, or a round
+  starts), the deadline in the MCP configuration is rewritten with the one in `time_left`, so every `watt` answer
+  of the next run says the same minutes left.
+
 ## [0.6.35] - 2026-12-06
 
 ### Fixed

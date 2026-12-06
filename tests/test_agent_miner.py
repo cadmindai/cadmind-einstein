@@ -55,7 +55,7 @@ class TestAgentArgv(unittest.TestCase):
         # the Watt tools, the local fetch tools (tests/test_fetch_mcp.py) and web search
         self.assertEqual(
             argv[argv.index("--allowedTools") + 1],
-            "mcp__cadmind-watt,mcp__cadmind-fetch__fetch_to_workspace,mcp__cadmind-fetch__time_left,WebSearch",
+            "mcp__cadmind-watt,mcp__cadmind-fetch__fetch_to_workspace,mcp__cadmind-fetch__time_left,mcp__cadmind-fetch__research_sources,WebSearch",
         )
         self.assertNotIn("--model", argv)
         self.assertNotIn("--effort", argv)
@@ -1149,9 +1149,19 @@ class TestImprovementJob(unittest.TestCase):
         extra: tuple[str, ...] = (),
         admission: dict[str, Any] | None = None,
         keep_outcome: bool = False,
+        rounds: dict[str, Any] | None = None,
     ) -> tuple[int, list[tuple[str, dict]], str]:
         """``agent_miner.main`` against a validator whose ``work`` answer is ``work()``; an
-        accepted job is added to ``self.accepted``."""
+        accepted job is added to ``self.accepted``. ``rounds`` replaces the rounds after the
+        build (``start_final_pass``, ``start_self_review``, ``answers_round``,
+        ``deliverable_round``; by default none runs)."""
+        stand = {
+            "start_final_pass": lambda *a, **k: None,
+            "start_self_review": lambda *a, **k: None,
+            "answers_round": lambda *a, **k: False,
+            "deliverable_round": lambda *a, **k: 0,
+            **(rounds or {}),
+        }
         import io
         import threading
 
@@ -1184,9 +1194,10 @@ class TestImprovementJob(unittest.TestCase):
             mock.patch.object(agent_miner, "own_key_id", lambda _p, _k: "k1"),
             mock.patch.object(agent_miner, "build", build),
             mock.patch.object(agent_miner, "corrector", lambda *a, **k: None),
-            mock.patch.object(agent_miner, "start_self_review", lambda *a, **k: None),
-            mock.patch.object(agent_miner, "answers_round", lambda *a, **k: False),
-            mock.patch.object(agent_miner, "deliverable_round", lambda *a, **k: 0),
+            mock.patch.object(agent_miner, "start_final_pass", stand["start_final_pass"]),
+            mock.patch.object(agent_miner, "start_self_review", stand["start_self_review"]),
+            mock.patch.object(agent_miner, "answers_round", stand["answers_round"]),
+            mock.patch.object(agent_miner, "deliverable_round", stand["deliverable_round"]),
             mock.patch.object(
                 agent_miner,
                 "outcome",

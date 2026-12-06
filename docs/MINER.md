@@ -1078,7 +1078,7 @@ This repository ships two miners:
   (else `$CADMIND_AGENT_KEY_FILE`, else `agent.key` in `--state`), and stops with a message when that key is not
   the one the platform has for its hotkey (section 2).
   By default it runs Claude Code's CLI
-  (`claude -p`, `--strict-mcp-config`, `--allowedTools mcp__cadmind-watt,mcp__cadmind-fetch__fetch_to_workspace,mcp__cadmind-fetch__time_left,WebSearch`,
+  (`claude -p`, `--strict-mcp-config`, `--allowedTools mcp__cadmind-watt,mcp__cadmind-fetch__fetch_to_workspace,mcp__cadmind-fetch__time_left,mcp__cadmind-fetch__research_sources,WebSearch`,
   and `--disallowedTools` for the built-in shell, file, web fetch, notebook and task tools). Web search is allowed
   and the prompt says to use it: a part that fits around a product needs that product's drawings (the positions and
   sizes of its buttons, ports, camera and other protrusions), not only a spec sheet's outline. It runs on the model
@@ -1134,6 +1134,41 @@ within the job's allowance and deadline all show up in what you deliver.
 The miner takes Bittensor's usual flags (`--wallet.name`, `--wallet.hotkey`, `--wallet.path`, `--subtensor.network`,
 `--netuid`, `--logging.debug`); the dashed `--wallet-name` and `--wallet-hotkey` of earlier releases still work. With
 `--netuid` it checks once at startup that your hotkey is registered.
+
+### Final pass before the submit (on by default)
+
+A builder that has just made its project deliverable reads the design as it meant it, not as the client will use
+it. Many devices scored low fail one need on one localized defect that a reread of the brief as the client would
+catch (the held item falls out, the opening does not cover the sizes real objects come in, the item cannot be put
+in or taken out, nothing makes a motion), often with time left. So, after the agent's `DONE` and before the other
+rounds, the reference miner puts it through one more, distinct step on its own model:
+
+1. it exports the workspace with your agent key and lists its research: each stored source with the number of spec
+   values that cite it, the stored files no source declares, and the sizes of the client's things that are
+   estimates (the same list the `research_sources` tool gives the agent before its first build);
+2. the agent is resumed (an `--agent-command` agent is started again, told that the workspace holds its delivered
+   work) with that list and its own budget: reread the brief as the client; for each thing asked, name the concrete
+   way the device could fail it in use; check each on the model with Watt, not from memory; reconcile the research
+   with the spec (each source cited by a value or named unused with the reason); fix what fails, never by weakening
+   a test or a must, or say plainly what remains; write one line per thing asked under `## Final pass` in
+   DESIGN-NOTES.md (`- <their words> | <how it could fail> | <the Watt check and its reading> | holds / fixed /
+   declared`); make the project deliverable again and end with `DONE <digest>`;
+3. a new `DONE` is the version submitted; with no `DONE`, the workspace's digest is submitted when `watt status`
+   calls it deliverable, else the earlier words stay and the deliverable check (below) sends the agent back once.
+
+**Time.** On a job long enough for it (the pass's whole need, 18 minutes, at most a fifth of the time left), the agent
+is told a deadline 18 minutes earlier; an agent still working then is told the real deadline and goes on, and the
+pass is then skipped for time. The pass's budget is the time left less 3 minutes for the submit, 5 for the
+deliverable check after it and, with the self-review on, the self-review's 15; at most `--final-pass-minutes`
+(default 30), never under 8. The agent is stopped at its budget, so the pass never pushes the job past its
+deadline. While it runs, `time_left` and every `watt` answer say the pass's own end.
+
+**The record.** The job's log says how long the pass ran, how it ended, whether the device changed and how many
+sources were cited by no value; after the submit, the pass's table is read from the delivered notes and counted
+(`final pass: 12.4 of 30 min, ended done, changed; 2 uncited source(s) listed; table: 4 hold, 1 fixed, 1
+declared`). `logs/<job>.final-pass.json` in the state directory keeps it all: `skipped` (and why), `given_min`,
+`minutes`, `ended`, `digest_before`, `digest_after`, `changed`, `sources` (counts and the uncited ids) and `table`.
+`--final-pass off` turns it off.
 
 ### Self-review before the submit (off by default)
 

@@ -20,6 +20,12 @@ server-side fetch would be (the agent may be steered to ask for anything):
 - every redirect (at most 5) is checked again;
 - 5 s to connect, 20 s for the whole download, and the platform's 8 MB document cap.
 
+Two more tools only read: ``time_left()`` (the job's deadline, from the file the miner writes) and
+``research_sources(workspace)`` (the workspace's stored sources with the number of values citing
+each, the stored files no source declares and the sizes of the client's things that are
+estimates, read from the workspace's export with the same agent key:
+:func:`.final_pass.sources_of`).
+
     python -m cadmind_einstein.fetch_mcp --platform https://cadmind.ai --key-file STATE/agent.key
 
 (``cadmind-einstein-fetch-mcp`` is the same program.) The reference miner writes this server into
@@ -39,13 +45,14 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
 from urllib.parse import quote, urljoin, urlsplit
 
-from . import __version__
+from . import __version__, final_pass
 
 SERVER_NAME = "cadmind-fetch"
 TOOL = "fetch_to_workspace"
@@ -53,6 +60,12 @@ TIME_TOOL = "time_left"
 """The job's time left, read from the deadline the miner writes for each job
 (``--deadline-file``): a model cannot feel time pass, and one that guessed handed over an
 unfinished design with half its time left (2026-10-16)."""
+SOURCES_TOOL = "research_sources"
+"""The workspace's research as it stands (:func:`.final_pass.sources_of`): each stored source with
+the number of values that cite it, the stored files no source declares, and the sizes of the
+client's things that are estimates -- so the builder reconciles what it researched with the spec
+before it builds (a builder's stored source or note often held the right fact while the design
+used another)."""
 MAX_BYTES = 8_000_000
 """The platform's document cap (the hosted fetch's): larger is refused before it is uploaded."""
 CONNECT_S = 5.0
@@ -356,6 +369,27 @@ TIME_SCHEMA: dict[str, Any] = {
 }
 
 
+SOURCES_SCHEMA: dict[str, Any] = {
+    "name": SOURCES_TOOL,
+    "description": (
+        "List the workspace's research as it stands: each stored source with the number of spec "
+        "values that cite it, the stored files no source declares, and the sizes of the client's "
+        "things that are estimates. Call it before your first build and reconcile: each source "
+        "cited by a value or named unused with the reason, each estimate a fit hangs on sourced "
+        "or the spread such things come in."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "workspace": {"type": "string", "description": "the job's workspace id (ag-...)"},
+        },
+        "required": ["workspace"],
+        "additionalProperties": False,
+    },
+    "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
+}
+
+
 def time_left(deadline_file: Path | None, now: float | None = None) -> dict[str, Any]:
     """The job's time left, from the deadline (epoch ms) the miner wrote; none if it wrote none."""
     try:
@@ -432,6 +466,16 @@ class Server:
             out.setdefault("asked", got.url)
         return out
 
+    def research_sources(self, args: dict[str, Any]) -> str:
+        ws = args.get("workspace")
+        if not isinstance(ws, str) or not ws or "/" in ws or "?" in ws:
+            raise FetchError(f"{SOURCES_TOOL} takes workspace (the job's workspace id)")
+        try:
+            data = final_pass.workspace_export(self.platform, self.key, quote(ws, safe=""))
+            return final_pass.sources_text(final_pass.sources_of(*final_pass.project_files(data)))
+        except (OSError, ValueError, zipfile.BadZipFile) as e:
+            raise FetchError(f"the workspace could not be read: {type(e).__name__}") from None
+
     def handle(self, msg: Any) -> dict[str, Any] | None:
         """The answer to one message; None for a notification."""
         if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
@@ -452,17 +496,25 @@ class Server:
         if method == "ping":
             return _result(ident, {})
         if method == "tools/list":
-            return _result(ident, {"tools": [TOOL_SCHEMA, TIME_SCHEMA]})
+            return _result(ident, {"tools": [TOOL_SCHEMA, TIME_SCHEMA, SOURCES_SCHEMA]})
         if method == "tools/call":
             if isinstance(params, dict) and params.get("name") == TIME_TOOL:
                 return _result(
                     ident, {"content": [_text(json.dumps(time_left(self.deadline_file)))]}
                 )
+            if isinstance(params, dict) and params.get("name") == SOURCES_TOOL:
+                args = params.get("arguments") or {}
+                try:
+                    text = self.research_sources(args if isinstance(args, dict) else {})
+                except FetchError as e:
+                    return _result(ident, {"content": [_text(str(e))], "isError": True})
+                return _result(ident, {"content": [_text(text)]})
             if not isinstance(params, dict) or params.get("name") != TOOL:
                 return _error(
                     ident,
                     -32602,
-                    f"no tool {params.get('name')!r}; the tools are {TOOL} and {TIME_TOOL}",
+                    f"no tool {params.get('name')!r}; the tools are {TOOL}, {TIME_TOOL} and "
+                    f"{SOURCES_TOOL}",
                 )
             args = params.get("arguments") or {}
             try:

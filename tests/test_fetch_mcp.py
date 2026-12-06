@@ -21,6 +21,7 @@ from unittest import mock
 
 from cadmind_einstein import agent_miner
 from cadmind_einstein.fetch_mcp import (
+    SOURCES_TOOL,
     TIME_TOOL,
     TOOL,
     FetchError,
@@ -414,7 +415,9 @@ class TestTheTool(unittest.TestCase):
             [m["id"] for m in out], [1, 2, 3, 4, 5]
         )  # the notification is not answered
         self.assertEqual(out[0]["result"]["protocolVersion"], "2025-06-18")
-        self.assertEqual([t["name"] for t in out[1]["result"]["tools"]], [TOOL, TIME_TOOL])
+        self.assertEqual(
+            [t["name"] for t in out[1]["result"]["tools"]], [TOOL, TIME_TOOL, SOURCES_TOOL]
+        )
         self.assertEqual(out[3]["error"]["code"], -32601)
         self.assertEqual(out[4]["error"]["code"], -32602)
 
@@ -462,7 +465,7 @@ class TestMinerWiring(unittest.TestCase):
         allowed = argv[argv.index("--allowedTools") + 1]
         self.assertEqual(
             allowed,
-            "mcp__cadmind-watt,mcp__cadmind-fetch__fetch_to_workspace,mcp__cadmind-fetch__time_left,WebSearch",
+            "mcp__cadmind-watt,mcp__cadmind-fetch__fetch_to_workspace,mcp__cadmind-fetch__time_left,mcp__cadmind-fetch__research_sources,WebSearch",
         )
         self.assertIn("--strict-mcp-config", argv)
         argv = agent_miner.agent_argv(

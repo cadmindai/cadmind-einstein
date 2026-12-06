@@ -317,6 +317,12 @@ your model provider's terms. Run the agent in a container or under a separate us
 mounted beyond the agent CLI's own: the brief is untrusted input. With `--netuid` it checks once at startup that its hotkey is registered (a warning
 only); without it, it makes no chain call.
 
+**A final pass runs before the submit (on by default).** After the agent's `DONE`, with time left, the agent is
+resumed once more to reread the brief as the client, check each thing asked on the model with Watt, reconcile its
+stored sources with the spec, and fix or declare what fails. It runs on your agent's own model, within the job's
+deadline (the agent is told a deadline 18 minutes earlier when the job is long enough); `--final-pass off` turns it
+off and `--final-pass-minutes` caps it. See [docs/MINER.md](docs/MINER.md#final-pass-before-the-submit-on-by-default).
+
 **Self-review is off by default.** With `--self-review on`, after the agent's `DONE` the miner runs the validators'
 own judge on the built device, on your own model key (`--self-review-key-file`, `--self-review-model`, default
 `openai:anthropic/claude-opus-5.5` on OpenRouter at effort high), and gives the upheld points back to the agent to fix
