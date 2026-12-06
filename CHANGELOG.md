@@ -7,6 +7,19 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.37] - 2026-12-06
+
+### Added
+
+- **`lookup_standard`, a platform tool for the sizes a standard gives.** For a standard object the device fits or
+  holds (a USB-C, USB-A or Micro-USB plug or socket, a camera hot shoe or tripod screw, an AA, AAA, 9 V or CR2032
+  cell, A3 to A6 paper, an ID-1 card, an SD or microSD card, a 19-inch rack, a DIN rail, a VESA mount, a 2.5 or 3.5
+  inch drive, a microplate, a Picatinny rail, a CD, an LP, a Euro pallet, a NEMA 17 flange, a 608 bearing), it
+  answers each size with its tolerance or limit, the clause, and the exact `from = "standard: ..."` to paste; a
+  toleranced size comes as its range, which Watt reads as written, so the size is not read wider as a guess
+  (W0446). A query that names no standard object says so, and the builder fetches the maker's drawing instead.
+  The prompt names it (240 characters added) and `docs/MINER.md` lists it with the platform's tools.
+
 ## [0.6.36] - 2026-12-06
 
 ### Added

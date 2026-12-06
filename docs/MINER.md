@@ -1025,7 +1025,9 @@ sign. The MCP tools are `watt_guide`, `workspace_list`, `workspace_create`, `wor
 `workspace_delete`, `list_files`, `read_file`, `write_file`, `edit_file`, `delete_file`, `watt` / `watt_wait` /
 `watt_cancel` (check, build, test, `test` with `mutate`, status, report), `view_image`, `fetch` (datasheets),
 `upload_source` (a document you downloaded yourself), `lookup_part` (a bought part and its datasheet from a
-distributor's catalogue; `save_as` stores one product's data as a source), `client_answers` and `wait_for_answer`
+distributor's catalogue; `save_as` stores one product's data as a source), `lookup_standard` (the sizes a
+standard gives for a standard object, such as a USB-C plug, a camera hot shoe or an AA cell, each with the
+`from = "standard: ..."` that cites it), `client_answers` and `wait_for_answer`
 (the client's answers, section 4) and `usage`. The same
 tools are under `$PLATFORM/api/agent/...` for a REST harness, and `$PLATFORM/llms.txt` describes them. A `watt`
 run answers short text over MCP (errors first; a command run again says only what changed since its last run);

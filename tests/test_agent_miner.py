@@ -397,6 +397,9 @@ class TestCancelledJob(unittest.TestCase):
         # a drawing with no text layer is seen as a page; a zipped model is fetched as it is
         self.assertIn("looked at with `view_image` and `page` (and `crop` to zoom)", said)
         self.assertIn("a maker's model published as a zip is fetched as it is", said)
+        # a standard object's sizes come from the platform's table, each with its citation
+        self.assertIn("A standard object's sizes", said)
+        self.assertIn("come from `lookup_standard`, each with the `from` to paste", said)
         self.assertIn("The `photos` topic of `watt_guide` says where to look", said)
         self.assertIn("the geometry of a product the device must fit is not left for later", said)
         self.assertIn(

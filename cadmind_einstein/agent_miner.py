@@ -264,7 +264,9 @@ design to a bounded estimate only if the need is met across its whole range, els
 need, below. Never refuse for missing data alone; never guess silently. A thing of the \
 client's that the device must fit and that is no one named product comes in a spread of sizes: \
 before the spec fixes a number, find that spread (a standard, the common variants), store its \
-source and design across it.
+source and design across it. A standard object's sizes (a USB plug or socket, a camera shoe or \
+tripod screw, a battery cell, a paper or card size, a rack or rail) come from `lookup_standard`, \
+each with the `from` to paste; what it does not list is the maker's drawing.
 
 Start with `watt_guide` (brief, then primer, then scope): that is the core. Then read, with \
 `watt_guide`, each topic your device needs, before you write what it covers: the primer's Topics \
