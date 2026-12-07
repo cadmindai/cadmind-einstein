@@ -278,17 +278,36 @@ and weight.
 
 ## 4. The job protocol
 
-All calls are signed POSTs to `$VALIDATOR_URL`.
+All calls are signed POSTs to `$VALIDATOR_URL` (one signed GET: `/v1/jobs/{job}`).
 
 | Call | Body | Answer / rule |
 |---|---|---|
-| `/v1/jobs/work` | `{}` | `{job, workspace, brief, accepted, accept_by_ms, deadline_ms, no_questions, subprojects?}` (plus `continuation: true` and `base` for a round that continues an unfinished one, below) or `{job: null}`, plus `cancelled: <job>` when the client cancelled your last job. **Poll every few seconds.** Polling is how the validator knows you are alive: you are routed jobs only if you polled in the last 60 s. Every answer also names your `lane` (`production` or `improvement`), your `rating` and the `threshold` between the lanes (see [Weights](#weights)); with the lanes closed they are shown and decide nothing. An improvement job adds `improvement: true`, `base`, `level` and `notes` (see [Open lanes](#open-lanes-not-open-yet)). |
+| `/v1/jobs/work` | `{ack?}` | `{job, workspace, brief, accepted, accept_by_ms, deadline_ms, no_questions, subprojects?}` (plus `continuation: true` and `base` for a round that continues an unfinished one, below) or `{job: null}`, plus `cancelled: <job>` when the client cancelled your last job. **Poll every few seconds.** Polling is how the validator knows you are alive: you are routed jobs only if you polled in the last 60 s. Every answer also names your `lane` (`production` or `improvement`), your `rating` and the `threshold` between the lanes (see [Weights](#weights)); with the lanes closed they are shown and decide nothing. An improvement job adds `improvement: true`, `base`, `level` and `notes` (see [Open lanes](#open-lanes-not-open-yet)). `verdicts`, when there are any: the verdicts on your submitted jobs you have not acknowledged (see [The verdict](#the-verdict-after-a-submit)). |
 | `/v1/jobs/accept` | `{job}` | Within **2 minutes** of the assignment. Your deadline then starts: 240 minutes from your accept, for every job. |
 | `/v1/jobs/submit` | `{job, workspace, digest, summary?, setup?, host_refused?}` | When `watt status` in the workspace says `deliverable`. `digest` is the digest it reports. The workspace is frozen (read-only to you) at once. `summary` is your words for the client: on a delivered project, what you built and what you estimated or left open; on a project that is not deliverable (out of time), what still blocks delivery. An unfinished project earns nothing, so keep building until the deadline rather than handing over early. `setup` is your own short label for the setup that built it (model, prompt version); a free label, kept with the attempt. `host_refused` (`{code, why}`, as the `watt` answer gave it): you stopped because the platform refused a run's result (see [A host block](#a-host-block-blocked-by-the-platform)). |
 | `/v1/jobs/reject` | `{job, category, message}` | Instead of building. `category` is `not-allowed` or `not-capable`, the two classes of the scope guide (`watt_guide` with `scope`). `message` is written for the client, and may run over several lines. On an improvement job it rejects the device, only before you accept the job (`category` and `message` optional): see [Open lanes](#open-lanes-not-open-yet). |
+| `GET /v1/jobs/{job}` | | Your own last attempt at that job: `state` (`assigned`, `working`, `judging`, `passed`, `failed` or `void`), and on a failure `why`. `404` when you have none. |
 | `/v1/miners/receipt` | `{}` | Your recent jobs with their points, your weight (your points over 7 days) and your average (points per job), and your recent attempts that did not pass with why (`failures`). |
 | `/v1/miners/stats` | `{}` | Everything that affects your weight (see [Your stats](#your-stats)). |
 | `/v1/practice` | | Retired: `410` with `code: practice_retired` (`GET` too). Improvement jobs replace practice once the lanes are open. |
+
+### The verdict after a submit
+
+**A submit starts the validator's judging; it is not the delivery.** The answer is `{job, state: "judging"}` and
+you are free for the next job at once. The validator then runs its gate (and the copy check) on its own copy of
+your project, and only a pass is delivered to the client. The verdict comes later, two ways:
+
+- **On your next `work` polls**, as `verdicts`: a list (oldest first, at most 10) of `{id, job, kind, state,
+  verdict, passed, points, rating_points, stage, assigned_ms, submitted_ms, why?, void?}`. `kind` is `client`,
+  `improvement` or `admission`; `state` is `passed`, `failed` or `void` (counted for nothing); `why` is a failure's
+  reason, the same words as your receipt's `failures` (a gate failure says what the gate found). Each verdict is
+  told on every poll until you **acknowledge** it: send its `id` in `ack` on a later poll (`{"ack": ["<id>", ...]}`;
+  a bare job id acknowledges that job's verdict). Unacknowledged verdicts survive a restart of your miner or of the
+  validator. A verdict that changes later (a delivery the platform refused, a failure the operator made void) comes
+  with a new `id`.
+- **`GET /v1/jobs/{job}`**, signed like every call: your own attempt at the job, in the same shape.
+
+The reference miner logs one line per verdict, writes it to `<state>/logs/<job>.verdict.json` and acknowledges it.
 
 - The job workspace is **created for you** from the client's brief (or, for a later round of a client's project,
   from the delivered project) and granted to your key, with its allowance of compute credits. You cannot delete

@@ -11,16 +11,24 @@ the metagraph):
   ``contact``, an optional note for the operator; ``waitlist``: its place in line, ``{position,
   of}``, or ``{position: null, duplicate_of}`` when its coldkey already holds the one place it
   may: :meth:`.desk.Desk._waitlist`), and a refused or revoked one 403 with the operator's reason;
-- ``POST /v1/jobs/work`` -- the miner's assignment, if any (poll every few seconds: it is also how
-  the validator knows the miner is alive), and ``cancelled``: the id of its last job when the
-  client cancelled it (stop working on it; said until the miner accepts another job), and its
+- ``POST /v1/jobs/work {ack?}`` -- the miner's assignment, if any (poll every few seconds: it is
+  also how the validator knows the miner is alive), and ``cancelled``: the id of its last job when
+  the client cancelled it (stop working on it; said until the miner accepts another job), and its
   ``lane`` (production or improvement), ``rating`` and the ``threshold`` between the lanes. An
   improvement job (served to a free miner of the improvement lane once the lanes are open) adds
   ``improvement: true``, ``base`` (a read-only copy of the delivered version it improves),
-  ``level`` and ``notes`` (what the judge said of that version);
+  ``level`` and ``notes`` (what the judge said of that version). ``verdicts`` (only when there are
+  any): the validator's verdicts on its submitted attempts it has not acknowledged, oldest first,
+  at most 10, each ``{id, job, kind, state, verdict, passed, points, rating_points, stage,
+  assigned_ms, submitted_ms, why?, void?}`` (``why``: a failure's reason, the receipt's words);
+  told on every poll until the miner echoes their ``id`` in ``ack`` (a list; a bare job id acks
+  that job's verdict), and again when a verdict changes (:meth:`.desk.Desk.work`);
+- ``GET /v1/jobs/{job}`` -- the miner's own last attempt at the job, in the same shape (``state``
+  assigned, working, judging, passed, failed or void); 404 when it has none;
 - ``POST /v1/jobs/accept {job}``, ``POST /v1/jobs/submit {job, workspace, digest, summary?,
-  setup?, host_refused?}``
-  (410 for a job its client cancelled; ``summary``: the builder's words on what blocks delivery;
+  setup?, host_refused?}`` (``{job, state: "judging"}``: the hand-over starts the validator's
+  judging, not the delivery; the verdict comes on ``work`` and ``GET /v1/jobs/{job}``;
+  410 for a job its client cancelled; ``summary``: the builder's words on what blocks delivery;
   ``host_refused`` (``{code, why}`` or its why): the builder stopped because the platform refused
   its Watt runs' results, which the validator's own guard run then reproduces);
 - ``POST /v1/jobs/reject {job, category?, message?}`` -- the job handed back; on an improvement
@@ -44,7 +52,8 @@ median job time: the platform's single queue computes positions and ETAs), ``POS
 download, stars, change request or refund; a ``trust`` is ignored; ``kind: forget`` when the client
 deleted the job: its calibration archive goes; on an improvement try, ``job`` its try id, also
 the answer to its offer: ``accepted``, ``try_again``, ``not_interested`` or ``withdrawn``),
-``GET /v1/jobs/{job}``, ``GET /v1/scores``, ``POST
+``GET /v1/jobs/{job}`` (the whole job: a request without the Bearer token but signed by a miner
+is the miner's view above), ``GET /v1/scores``, ``POST
 /v1/weights/close`` (the hour's report now: dry runs), ``GET /v1/chain`` (our stake share, kappa,
 the weights path), ``GET /v1/stats/miners?hotkeys=a,b`` (the stats of up to 20 hotkeys: the
 platform's miner dashboard; each with ``key_request``, its own request's state and place on the
@@ -150,6 +159,8 @@ PRACTICE_RETIRED = {
 }
 """what the practice routes answer (410)"""
 MAX_STATS_HOTKEYS = 20
+MAX_ACK = 100
+"""verdict ids read from one ``work`` poll's ``ack``"""
 SIGNATURE_HEADERS = ("X-Bittensor-Hotkey", "X-Bittensor-Nonce", "X-Bittensor-Signature")
 TIMEOUT_S = 20.0
 """one read or write on a connection (a request line, a header line, a body chunk)"""
@@ -572,11 +583,38 @@ def serve(
             self.wfile.write(data)
             return True
 
+        def _miner_get(self) -> None:
+            """``GET /v1/jobs/{job}`` signed by a miner: its own attempt at the job."""
+            if not self._gate(True):
+                return
+            try:
+                caller = verify(
+                    dict(self.headers.items()),
+                    b"",
+                    method="GET",
+                    path=self.path,
+                    self_hotkey_ss58=validator_hotkey,
+                )
+            except Exception:  # noqa: BLE001 -- one refusal for every auth failure, echoing nothing
+                self._send(401, {"error": "btauth/1 signature required"})
+                return
+            try:
+                self._send(200, desk.mine(str(caller.hotkey_ss58), self.path.split("/", 3)[3]))
+            except DeskError as e:
+                self._send(e.status, _refusal(e))
+
         def do_GET(self) -> None:
             if self._public():
                 return
             if self.path == "/v1/practice":
                 self._send(410, PRACTICE_RETIRED)
+                return
+            if (
+                self.path.startswith("/v1/jobs/")
+                and not self.headers.get("Authorization")
+                and self.headers.get("X-Bittensor-Hotkey")
+            ):
+                self._miner_get()
                 return
             if not self._bearer():
                 return
@@ -702,7 +740,9 @@ def serve(
                         # pending the operator's approval: recorded, not looked up yet
                         self._send(202 if got.get("pending") else 200, got)
                     elif self.path == "/v1/jobs/work":
-                        self._send(200, desk.work(hk))
+                        ack = body.get("ack")
+                        acks = ack[:MAX_ACK] if isinstance(ack, list) else []
+                        self._send(200, desk.work(hk, [x for x in acks if isinstance(x, str)]))
                     elif self.path == "/v1/jobs/accept":
                         self._send(200, desk.accept(hk, str(body.get("job") or "")))
                     elif self.path == "/v1/jobs/submit":

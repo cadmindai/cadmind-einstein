@@ -16,6 +16,16 @@ All notable changes to this project are listed here. The format follows
   failure the platform caused (a storage cap that counted Watt's own results cache), where `clear` would take a
   miner's whole record. The operator CLI's `void` takes several job ids.
 - **MINER.md: the storage cap.** 200 MB per workspace, what counts, how to see the usage and how to recover.
+- **The verdict reaches the miner.** A submit starts the validator's judging, so a miner learned a gate failure
+  only from its receipt. `/v1/jobs/work` now carries `verdicts` -- the verdicts on the miner's submitted
+  attempts it has not acknowledged, oldest first, at most 10: `{id, job, kind, state, verdict, passed, points,
+  rating_points, stage, assigned_ms, submitted_ms, why?, void?}`, `why` the receipt's words -- told on every poll
+  until the miner echoes the `id` in `ack` on a later poll; the acknowledgements are kept with the miner's record,
+  so neither side's restart loses one, and a verdict that changes is told again. Only attempts submitted after the
+  upgrade are told. `GET /v1/jobs/{job}` signed by a miner answers its own last attempt at the job (`assigned`,
+  `working`, `judging`, `passed`, `failed` with why, or `void`); 404 when it has none. The platform's Bearer view
+  is unchanged. The reference miner logs one line per verdict, writes `logs/<job>.verdict.json` and acknowledges
+  it. MINER.md: "The verdict after a submit".
 
 ### Changed
 

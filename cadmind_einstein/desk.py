@@ -167,6 +167,11 @@ there are no effort levels. A builder may submit sooner"""
 ALIVE_S = 60.0
 DONE_KEEP_MS = 7 * 24 * 3_600_000
 """how long a finished job stays queryable (and in the store)"""
+VERDICTS_MAX = 10
+"""verdicts told on one ``work`` answer, oldest first: the rest come on the polls after the miner
+acknowledged these (:meth:`Desk.work`)"""
+ACKED_MAX = 1000
+"""verdict ids a miner's record keeps as acknowledged (of jobs the desk still holds)"""
 CATEGORIES = ("not-allowed", "not-capable")
 """What an agent may reject a job as (:meth:`Desk.reject`)."""
 SUBSTANTIVE = ("reject", "gate")
@@ -964,6 +969,9 @@ class Miner:
     admitted_when_blocked: bool = False
     """it was admitted when its last block took the admission away (:meth:`Desk.unblock` may give
     it back)"""
+    acked: list[str] = field(default_factory=list)
+    """the verdict ids (``{job}/{verdict}``) the miner acknowledged on ``work``: not told again
+    (:meth:`Desk.work`); only ids of jobs the desk still holds, at most :data:`ACKED_MAX`"""
 
 
 @dataclass
@@ -1132,6 +1140,10 @@ class Desk:
         self.trial_count = 0
         """with the lanes open: the client assignments made that were neither priority nor
         calibration; every :data:`.scoring.TRIAL_EVERY`-th goes to the longest wait (persisted)"""
+        self.verdicts_from_ms = 0
+        """``work`` tells the verdicts of attempts submitted from then on: set when a state from
+        before the verdicts were told is first loaded, so a miner is not handed a week of old
+        verdicts at once (they are on its receipt); persisted"""
         self.hold = False
         """the operator's hold (the daemon's ``--hold``): every hour burns, admitted miners or
         not, and no client job is claimed or handed out, and no improvement job is served. Key
@@ -1346,6 +1358,7 @@ class Desk:
             },
         )
         yield "meta", "trial", {"trial_count": self.trial_count}
+        yield "meta", "verdicts", {"from_ms": self.verdicts_from_ms}
 
     def _persist(self) -> None:
         """Write the rows that changed since the last write (called inside the transaction)."""
@@ -1439,6 +1452,13 @@ class Desk:
             got = ramp.get("ended_ms")
             self.ramp_ended_ms = None if got is None else int(got)
         self.trial_count = int((self.store.get("meta", "trial") or {}).get("trial_count") or 0)
+        told = self.store.get("meta", "verdicts")
+        # a state from before the verdicts were told: they are told from now on
+        self.verdicts_from_ms = (
+            int(told.get("from_ms") or 0)
+            if told is not None
+            else (self.now_ms() if self.jobs else 0)
+        )
         watch = self.store.get("meta", "watch") or {}
         self.watch_pairs = list(watch.get("pairs") or [])
         self.watch_dropped = int(watch.get("dropped") or 0)
@@ -2639,14 +2659,22 @@ class Desk:
         with contextlib.suppress(PlatformError):
             self.platform.freeze(ws)
 
-    def work(self, hotkey: str) -> dict[str, Any]:
+    def work(self, hotkey: str, ack: Iterable[str] = ()) -> dict[str, Any]:
         """The miner's poll: its assignment, if it has one, and its lane, rating and the
         threshold between the lanes. With the lanes open, a free miner of the improvement lane
         that polls is asked a device for on the platform (off the lock: it reads the job on a
-        later poll)."""
+        later poll).
+
+        ``verdicts`` (only when there are any): the verdicts on its submitted attempts it has not
+        acknowledged yet, oldest first, at most :data:`VERDICTS_MAX` (:meth:`_attempt_view`).
+        ``ack``: the ids of verdicts it read (a bare job id acknowledges that job's verdict as it
+        stands), recorded before the answer is made, so an acknowledged verdict is never told
+        again -- unless it changes (a pass the platform then refused, an outcome the operator made
+        void: a new id). A miner that restarts is told again what it had not acknowledged."""
         ask = False
         with self._mut():
             m = self._miner(hotkey)
+            verdicts = self._verdicts(m, ack)
             job = self.jobs.get(m.job)
             a = job.current if job else None
             # its last job, cancelled by the client: the miner stops working on it
@@ -2658,9 +2686,100 @@ class Desk:
                 out = {"job": None, **told}
             else:
                 out = {**told, **self._work_view(job, a)}
+            if verdicts:
+                out["verdicts"] = verdicts
         if ask:
             self._spawn(self._improvement_ask, hotkey)
         return out
+
+    def _verdicts(self, m: Miner, ack: Iterable[str]) -> list[dict[str, Any]]:
+        """Inside a mutation: ``ack`` recorded, then the verdicts ``m`` is told on ``work``."""
+        views = self._attempt_views(m.hotkey, submitted=True)
+        ack = {str(x)[:300] for x in ack if isinstance(x, str) and x}
+        if ack:
+            seen = set(m.acked)
+            for v in views:
+                if v["id"] not in seen and (v["id"] in ack or v["job"] in ack):
+                    m.acked.append(v["id"])
+            m.acked = [x for x in m.acked if x.split("/", 1)[0] in self.jobs][-ACKED_MAX:]
+        acked = set(m.acked)
+        return [v for v in views if v["id"] not in acked][:VERDICTS_MAX]
+
+    def _attempt_views(self, hotkey: str, *, submitted: bool) -> list[dict[str, Any]]:
+        """Under the lock: ``hotkey``'s own attempts as it reads them, the last of each job, oldest
+        first. ``submitted``: only the verdicts -- attempts it submitted (from
+        :attr:`verdicts_from_ms`) that the validator has judged."""
+        last: dict[str, tuple[Job, Attempt]] = {}
+        for j in self.jobs.values():
+            for x in j.attempts:
+                if x.hotkey != hotkey:
+                    continue
+                if submitted and (not x.submitted_ms or x.submitted_ms < self.verdicts_from_ms):
+                    continue
+                last[j.job] = (j, x)
+        if not last:
+            return []
+        outcomes = self.ledger.latest_of(hotkey)
+        views = [self._attempt_view(j, x, outcomes.get(j.job)) for j, x in last.values()]
+        if submitted:
+            views = [v for v in views if v["state"] != "judging" and v["submitted_ms"]]
+        return sorted(views, key=lambda v: (v["submitted_ms"] or v["assigned_ms"], v["job"]))
+
+    def _attempt_view(self, job: Job, a: Attempt, o: JobOutcome | None) -> dict[str, Any]:
+        """Under the lock: one attempt as its miner reads it (``work``'s ``verdicts``, ``GET
+        /v1/jobs/{job}``) -- nothing of the client or of another miner beyond what its receipt
+        shows. ``state``: assigned | working (its job in hand), judging (submitted, no verdict
+        yet; an improvement try until the judge's word is in the ledger), passed, failed, or void
+        (counted for nothing: the validator's or the network's side, or the operator's void).
+        ``why``: on a failure or a void, what ended it (a gate failure: what the gate found, the
+        receipt's words). ``points``: its weight points now (``rating_points``: its rating points),
+        None while it has no outcome. ``id``: the verdict's id, what ``work``'s ``ack`` echoes."""
+        if not a.kind:
+            state = job.state if job.current is a else "judging"
+        elif job.kind == "improvement" and a.kind == "pass" and o is None:
+            state = "judging"  # passed the gate: the judge compares it with the delivered version
+        elif a.kind in UNCOUNTED or (o is not None and o.void):
+            state = "void"
+        elif (o.kind if o is not None else a.kind) == "pass":
+            state = "passed"
+        else:
+            state = "failed"
+        verdict = (o.kind if o is not None else a.kind) or state
+        view: dict[str, Any] = {
+            "id": f"{job.job}/{verdict}" + ("/void" if o is not None and o.void else ""),
+            "job": job.job,
+            "kind": job.kind,
+            "state": state,
+            "verdict": verdict,
+            "passed": state == "passed",
+            "points": round(o.w, 4) if o is not None else None,
+            "rating_points": round(o.s, 4) if o is not None else None,
+            "stage": (o.stage if o is not None and o.stage != "none" else "") or "",
+            "assigned_ms": a.assigned_ms,
+            "submitted_ms": a.submitted_ms,
+        }
+        if state in ("failed", "void"):
+            why = a.outcome
+            if o is not None and o.kind != a.kind and o.kind == "not_better":
+                why = "the judge did not put it a level above the delivered version"
+            view["why"] = why[:1200]
+        if o is not None and o.void:
+            view["void"] = o.void[:300]
+        return view
+
+    def mine(self, hotkey: str, job_id: str) -> dict[str, Any]:
+        """``GET /v1/jobs/{job}`` signed by a miner: its own last attempt at ``job_id``
+        (:meth:`_attempt_view`); 404 when it has none, whether or not the job exists."""
+        with self._lock:
+            job = self.jobs.get(job_id)
+            a = (
+                next((x for x in reversed(job.attempts) if x.hotkey == hotkey), None)
+                if job
+                else None
+            )
+            if job is None or a is None:
+                raise DeskError("no such job", 404)
+            return self._attempt_view(job, a, self.ledger.latest_of(hotkey).get(job_id))
 
     def _work_view(self, job: Job, a: Attempt) -> dict[str, Any]:
         """An assignment as its miner reads it on ``work``."""

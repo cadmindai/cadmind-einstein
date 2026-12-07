@@ -123,7 +123,7 @@ import threading
 import time
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -931,6 +931,19 @@ class Ledger:
                 for o in self.jobs.values()
                 if o.job == job and o.kind == "reject" and o.void
             }
+
+    def latest_of(self, hotkey: str) -> dict[str, JobOutcome]:
+        """``hotkey``'s outcomes by job, the latest of each (a pass the platform then refused is
+        followed by its ``refused``), scored now: copies, so reading them changes nothing held."""
+        with self._lock:
+            out: dict[str, JobOutcome] = {}
+            for o in self.jobs.values():
+                if o.hotkey == hotkey and (o.job not in out or o.ended_ms >= out[o.job].ended_ms):
+                    out[o.job] = o
+            out = {k: replace(o, parts={}) for k, o in out.items()}
+        for o in out.values():
+            score(o)
+        return out
 
     def _window(self, now_ms: int) -> list[JobOutcome]:
         return [o for o in self.jobs.values() if in_window(o, now_ms)]

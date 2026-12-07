@@ -639,6 +639,77 @@ def _write_private(path: Path, data: str) -> None:
         os.close(fd)
 
 
+def verdict_line(v: Mapping[str, Any]) -> str:
+    """One log line for a verdict ``work`` told: the job, passed or failed (or void), its points
+    and, on a failure, why."""
+    state = str(v.get("state") or ("passed" if v.get("passed") else "failed"))
+    kind = str(v.get("kind") or "client")
+    line = f"verdict {v.get('job')} ({kind}): {state.upper()}"
+    if v.get("verdict") and v.get("verdict") != "pass":
+        line += f" [{v['verdict']}]"
+    if v.get("points") is not None:
+        line += f", points {v['points']}"
+    if v.get("stage"):
+        line += f", stage {v['stage']}"
+    why = " ".join(str(v.get("why") or "").split())
+    return line + (f": {why[:600]}" if why else "")
+
+
+class Verdicts:
+    """The validator's verdicts on this miner's submitted jobs, as ``/v1/jobs/work`` tells them
+    (a submit starts the validator's judging; the verdict comes later): each logged in one line
+    and written into its job's record (``<logs>/<job>.verdict.json``), then acknowledged on the
+    next poll (``ack``). A verdict not acknowledged -- the poll failed, the miner restarted -- is
+    told again and written again."""
+
+    def __init__(self, logs: Path, log: Callable[[str], None]) -> None:
+        self._logs, self._log = logs, log
+        self._ack: list[str] = []
+        self._done: list[str] = []
+        """the ids last acknowledged: a poll answered before its ack landed tells them again,
+        acknowledged again without a second line"""
+        self._lock = threading.Lock()
+
+    def body(self) -> dict[str, Any]:
+        """The next work poll's body: the verdicts read since the last poll the validator
+        answered."""
+        with self._lock:
+            return {"ack": list(self._ack)}
+
+    def take(self, sent: list[str], code: int, work: Any) -> None:
+        """A poll's answer (``sent``: the ``ack`` it carried): what it acknowledged is done with,
+        and each verdict it tells is logged, recorded and acknowledged on the next poll."""
+        if code != 200 or not isinstance(work, dict):
+            return
+        with self._lock:
+            self._done = (self._done + [x for x in sent if x not in self._done])[-200:]
+            self._ack = [x for x in self._ack if x not in sent]
+            for v in work.get("verdicts") or []:
+                if not isinstance(v, dict) or not v.get("id") or not v.get("job"):
+                    continue
+                vid = str(v["id"])
+                if vid in self._ack:
+                    continue
+                if vid in self._done:
+                    self._ack.append(vid)
+                    continue
+                self._log(verdict_line(v))
+                name = re.sub(r"[^A-Za-z0-9._-]", "_", str(v["job"]))[:150]
+                with contextlib.suppress(OSError):
+                    _write_private(
+                        self._logs / f"{name}.verdict.json",
+                        json.dumps({**v, "received_ms": int(time.time() * 1000)}, indent=1),
+                    )
+                self._ack.append(vid)
+
+    def poll(self, call: Callable[[str, dict[str, Any]], tuple[int, Any]]) -> tuple[int, Any]:
+        """One ``/v1/jobs/work`` poll that acknowledges and takes verdicts."""
+        body = self.body()
+        code, work = call("/v1/jobs/work", body)
+        self.take(body["ack"], code, work)
+        return code, work
+
+
 def agent_argv(
     a: argparse.Namespace, *, prompt: str, prompt_file: Path, mcp_file: Path, ws: str, job: str
 ) -> list[str]:
@@ -1819,6 +1890,12 @@ def main(argv: list[str] | None = None) -> int:
     def call(path: str, body: dict[str, Any]) -> tuple[int, Any]:
         return signed(kp, a.validator, path, body, a.validator_hotkey)
 
+    verdicts = Verdicts(logs, log)
+
+    def work_poll() -> tuple[int, Any]:
+        """A work poll: also acknowledges the verdicts read, and logs and records the new ones."""
+        return verdicts.poll(call)
+
     review_off = sr.unavailable(a.self_review, a.self_review_model, a.self_review_key_file)
     if not review_off:
         log(
@@ -2178,7 +2255,7 @@ def main(argv: list[str] | None = None) -> int:
         while not stop.is_set():
             if any_busy():
                 # keep alive while an agent runs -- and stop it when its job is gone
-                code, w = call("/v1/jobs/work", {})
+                code, w = work_poll()
                 agent, job = lane.running["agent"], lane.running["job"]
                 if code == 200 and job and dropped(w, job) and not lane.cancel.is_set():
                     lane.cancel.set()
@@ -2199,7 +2276,7 @@ def main(argv: list[str] | None = None) -> int:
     done = 0
     launch_failures = 0
     while not a.max_jobs or done < a.max_jobs:
-        code, work = call("/v1/jobs/work", {})
+        code, work = work_poll()
         # the idle point: no job of ours is accepted (a job ended above, before this poll). A
         # pending update is applied here and the miner restarts, before it accepts a job offered
         # meanwhile; an accepted job (one resumed after a restart) is always built first
@@ -2226,7 +2303,7 @@ def main(argv: list[str] | None = None) -> int:
                 keep_admitted(call, take, log=log)
             time.sleep(5)
             continue
-        ran = run_job(work, lane, poll=lambda: call("/v1/jobs/work", {})[1])
+        ran = run_job(work, lane, poll=lambda: work_poll()[1])
         if ran == "skipped":
             continue
         if ran == "launch":

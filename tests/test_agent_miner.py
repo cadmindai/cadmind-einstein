@@ -1182,6 +1182,7 @@ class TestImprovementJob(unittest.TestCase):
                 if path == "/v1/miners/agent_key":
                     return 200, {"key_id": "k1"}
                 if path == "/v1/jobs/work":
+                    self.polls.append(dict(body))
                     return 200, work()
                 if path == "/v1/miners/admission" and admission is not None:
                     return 200, dict(admission)
@@ -1232,6 +1233,7 @@ class TestImprovementJob(unittest.TestCase):
 
     def setUp(self) -> None:
         self.accepted: set[str] = set()
+        self.polls: list[dict[str, Any]] = []
 
     class Got:
         timed_out = cancelled = False
@@ -1277,6 +1279,39 @@ class TestImprovementJob(unittest.TestCase):
         self.assertNotIn(("/v1/practice", None), paths)
         self.assertIn("lane: improvement (rating 0.000, threshold 0.4)", said)
         self.assertEqual(said.count("lane: improvement"), 1)
+
+    def test_the_verdict_of_an_earlier_job_is_logged_and_acknowledged(self) -> None:
+        state = {"open": True}
+        verdict = {
+            "id": "imp-0/gate",
+            "job": "imp-0",
+            "kind": "improvement",
+            "state": "failed",
+            "verdict": "gate",
+            "passed": False,
+            "points": 0.0,
+            "why": "did not pass the Watt gate: W0441",
+        }
+
+        def work() -> dict[str, Any]:
+            out: dict[str, Any] = {"job": None}
+            if state["open"]:
+                out.update(self.view("imp-1", "imp-1" in self.accepted), **self.WORK)
+            # the validator judged the job submitted before: told until acknowledged
+            if not any("imp-0/gate" in b.get("ack", []) for b in self.polls):
+                out["verdicts"] = [verdict]
+            return out
+
+        def build(_cmd: list[str], **_kw: object) -> Any:
+            state["open"] = False
+            return self.Got()
+
+        code, _, said = self.run_miner(work, build, extra=("--max-jobs", "1"))
+        self.assertEqual(code, 0)
+        self.assertTrue(all("ack" in b for b in self.polls))
+        self.assertTrue(any("imp-0/gate" in b["ack"] for b in self.polls))
+        self.assertEqual(said.count("verdict imp-0 (improvement): FAILED [gate]"), 1)
+        self.assertIn("points 0.0: did not pass the Watt gate: W0441", said)
 
     def test_a_reject_after_the_accept_is_submitted_as_a_failed_try(self) -> None:
         state = {"open": True}
