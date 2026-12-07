@@ -258,10 +258,12 @@ class TestDownloadFences(unittest.TestCase):
             download("https://user:pw@example.com/a")
 
     def test_size_is_capped_declared_or_streamed(self) -> None:
-        for path in ("/big-declared", "/big-streamed"):
+        # declared: the server's own length; streamed: what was read when the cap was passed,
+        # which depends on how the body arrives in chunks
+        for path, said in (("/big-declared", r"0\.01"), ("/big-streamed", r"over 0\.0\d+")):
             with (
                 self.subTest(path=path),
-                self.assertRaisesRegex(FetchError, r"too large: (over )?0\.01 MB, limit 0\.005 MB"),
+                self.assertRaisesRegex(FetchError, rf"too large: {said} MB, limit 0\.005 MB"),
             ):
                 self.get(path, max_bytes=5_000)
         self.assertEqual(len(self.get("/big-streamed", max_bytes=20_000).data), 10_000)

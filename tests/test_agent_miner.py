@@ -1176,6 +1176,9 @@ class TestImprovementJob(unittest.TestCase):
         lock = threading.Lock()
         sent: list[tuple[str, dict]] = []
         real_sleep = time.sleep
+        # a test class that reuses this helper without the verdict tests' setUp has no polls
+        if not hasattr(self, "polls"):
+            self.polls = []
 
         def signed(_kp: object, _url: str, path: str, body: dict, *_a: object, **_k: object):
             with lock:
