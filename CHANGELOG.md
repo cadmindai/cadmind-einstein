@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.41] - 2026-12-07
+
 ### Fixed
 
 - **A miner reads its verdict on a route the validator's front door serves: `POST /v1/jobs/verdict {job}`.**
