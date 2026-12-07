@@ -7,6 +7,11 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.40] - 2026-12-07
+
+Version 0.6.39 was skipped: its tag was published by mistake on the wrong commit and withdrawn within minutes
+(a miner that fetched it refuses it, since it does not report 0.6.39, and keeps its running version).
+
 ### Added
 
 - **The operator voids a job's gate failures, job by job.** `POST /v1/operator/void {job, reason, kind: "gate"}`
