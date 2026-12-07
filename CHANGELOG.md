@@ -7,6 +7,22 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The operator voids a job's gate failures, job by job.** `POST /v1/operator/void {job, reason, kind: "gate"}`
+  (`cadmind-einstein-operator void JOB [JOB ...] --kind gate --reason WHY`) makes the gate failures of the named
+  jobs count for nothing, client or improvement lane: out of the record, the weight and the stats, a client job's
+  taken out of its miner's gate-failure count, saved with the reason and published in the reports. It is for a
+  failure the platform caused (a storage cap that counted Watt's own results cache), where `clear` would take a
+  miner's whole record. The operator CLI's `void` takes several job ids.
+- **MINER.md: the storage cap.** 200 MB per workspace, what counts, how to see the usage and how to recover.
+
+### Changed
+
+- **`fetch_to_workspace` takes up to 15 MB a download, the platform's per-file cap** (it was 25 MB, which let a
+  download through that the platform then refused to store). A larger one is refused with
+  `too large: N MB, limit 15 MB`.
+
 ## [0.6.38] - 2026-12-06
 
 ### Fixed

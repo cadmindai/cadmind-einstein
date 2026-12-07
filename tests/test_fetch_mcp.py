@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 from unittest import mock
 
-from cadmind_einstein import agent_miner
+from cadmind_einstein import agent_miner, fetch_mcp
 from cadmind_einstein.fetch_mcp import (
     SOURCES_TOOL,
     TIME_TOOL,
@@ -259,9 +259,20 @@ class TestDownloadFences(unittest.TestCase):
 
     def test_size_is_capped_declared_or_streamed(self) -> None:
         for path in ("/big-declared", "/big-streamed"):
-            with self.subTest(path=path), self.assertRaisesRegex(FetchError, "cap"):
+            with (
+                self.subTest(path=path),
+                self.assertRaisesRegex(FetchError, r"too large: (over )?0\.01 MB, limit 0\.005 MB"),
+            ):
                 self.get(path, max_bytes=5_000)
         self.assertEqual(len(self.get("/big-streamed", max_bytes=20_000).data), 10_000)
+
+    def test_the_cap_is_the_platforms_15_mb_per_file(self) -> None:
+        self.assertEqual(fetch_mcp.MAX_BYTES, 15_000_000)
+        self.assertEqual(
+            fetch_mcp.too_large("u", 25_200_000, fetch_mcp.MAX_BYTES),
+            "u is too large: 25.2 MB, limit 15 MB",
+        )
+        self.assertIn("15 MB at most", fetch_mcp.TOOL_SCHEMA["description"])
 
     def test_time_is_capped(self) -> None:
         t = time.monotonic()

@@ -352,6 +352,9 @@ CLEARED_COUNTERS = (
 """the per-hotkey failure counters :meth:`Desk.clear` zeroes (with ``abuse_seen``): never
 ``assigned`` (work handed out, of which a failure ratio is taken -- with the failures at 0 it reads
 0), ``delivered``, ``improved`` or ``improvements_accepted``"""
+VOID_KINDS = ("reject", "copy", "gate")
+"""what :meth:`Desk.void` voids of one named job: its rejections, its copy verdicts, or its gate
+failures (a failure the platform caused, voided job by job)"""
 CLEAR_MAX_HOTKEYS = 64
 """an operator's reason for a refusal or a revocation, at most (characters)"""
 PENDING_MESSAGE = (
@@ -2500,22 +2503,32 @@ class Desk:
 
         ``kind="copy"``: the copy verdicts of the job instead (the copy check judged an honest
         output a copy): each counts for nothing, and is taken out of its miner's copy count (the
-        abuse policy and the stats) the same way."""
+        abuse policy and the stats) the same way.
+
+        ``kind="gate"``: the gate failures of the job instead, client or improvement lane -- a
+        failure the platform caused, not the miner (a storage cap that counted Watt's own cache,
+        6 Dec 2026): each counts for nothing in the record, the weight and the stats, and a client
+        job's is taken out of its miner's gate-failure count. One job, not a miner's whole record
+        (that is :meth:`clear`)."""
         why = _clean(reason, REASON_MAX)
         if not why:
             raise DeskError("a void says why, for the record")
-        if kind not in ("reject", "copy"):
-            raise DeskError("a void is of rejections (reject) or of copy verdicts (copy)")
+        if kind not in VOID_KINDS:
+            raise DeskError(
+                "a void is of rejections (reject), copy verdicts (copy) or gate failures (gate)"
+            )
         job_id = str(job_id or "")
-        noun = "rejection" if kind == "reject" else "copy verdict"
+        noun = {"reject": "rejection", "copy": "copy verdict", "gate": "gate failure"}[kind]
         with self._mut():
             mine = [o for o in self.ledger.outcomes if o.job == job_id and o.kind == kind]
             if not mine:
                 raise DeskError(f"no {noun} of that job in the record", 404)
             if kind == "reject":
                 done = self._void(job_id, f"operator: {why}", self._cmap())
-            else:
+            elif kind == "copy":
                 done = self._void_copies(job_id, f"operator: {why}")
+            else:
+                done = self._void_gates(job_id, f"operator: {why}")
             out = {
                 "job": job_id,
                 "kind": kind,
@@ -2541,6 +2554,21 @@ class Desk:
             seen = self.abuse_seen.get(hk)
             if seen is not None and int(seen.get("copies", 0)) > left:
                 seen["copies"] = left
+        return done
+
+    def _void_gates(self, job_id: str, reason: str) -> list[JobOutcome]:
+        """Inside a mutation: void ``job_id``'s gate failures in the ledger and take each newly
+        void client-lane one out of its miner's gate-failure count (``failed``, counted for client
+        jobs only); never below zero."""
+        done = self.ledger.void(job_id, reason, ("gate",))
+        for o in done:
+            if o.lane != "production":
+                continue
+            left = max(0, self.failed.get(o.hotkey, 0) - 1)
+            if left:
+                self.failed[o.hotkey] = left
+            else:
+                self.failed.pop(o.hotkey, None)
         return done
 
     def _void_confirmed(self, job: Job, cmap: Mapping[str, str]) -> list[JobOutcome]:

@@ -66,8 +66,9 @@ off and, the first time, starts the weight ramp); ``GET /v1/operator/weight_ramp
 launch cohort and ``p``; ``days`` sets the length, ``end`` ends it, ``restart`` -- 409 while the
 lanes are open -- forgets it so the next opening starts a new one); ``POST
 /v1/operator/release {job, reason}`` (a client job taken back from the miner working it, nobody
-scored); ``POST /v1/operator/void {job, reason}`` (every rejection of a job counts for nothing: out
-of the records, weights and rejection counts); ``POST /v1/operator/clear {hotkeys, reason,
+scored); ``POST /v1/operator/void {job, reason, kind?}`` (every rejection -- or with ``kind`` copy
+verdict, or gate failure the platform caused -- of a job counts for nothing: out of the records,
+weights and failure counts); ``POST /v1/operator/clear {hotkeys, reason,
 before_ms?, kinds?}`` (miners' failures the network caused: their client-lane gate failures,
 timeouts and rejections -- ``kinds``; a copy verdict only by name -- ended before ``before_ms``
 made void, their failure counters zeroed and their abuse marks forgotten; passes, improvement

@@ -341,6 +341,27 @@ class TestTheRoute(_Rig):
             ),
         )
 
+    def test_the_operator_cli_voids_several_jobs_gate_failures(self) -> None:
+        tok = Path(self.tmp.name) / "token"
+        tok.write_text(TOKEN)
+        tok.chmod(0o600)
+        answers = [(200, {"job": "j1"}), (404, {"error": "no gate failure"}), (200, {"job": "j3"})]
+        argv = ["--token-file", str(tok), "void", "j1", "j2", "j3", "j1"]
+        with (
+            mock.patch.object(onboarding, "call", side_effect=answers) as call,
+            mock.patch("sys.stderr") as err,
+        ):
+            code = onboarding.main([*argv, "--kind", "gate", "--reason", "platform's fault"])
+        self.assertEqual(code, 1, "one job had nothing to void")
+        self.assertEqual(
+            [c.args[4] for c in call.call_args_list],
+            [{"job": j, "reason": "platform's fault", "kind": "gate"} for j in ("j1", "j2", "j3")],
+        )
+        printed = json.loads("".join(c.args[0] for c in err.write.call_args_list))
+        self.assertEqual(
+            [(r["job"], r["status"]) for r in printed], [("j1", 200), ("j2", 404), ("j3", 200)]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -538,6 +559,65 @@ class TestOperatorClear(_Rig):
             "declined",
             "first reason kept",
         )
+
+    def test_the_operator_voids_named_jobs_gate_failures(self) -> None:
+        """A failure the platform caused, voided job by job (6 Dec 2026: Watt's storage cap
+        counted its own cache and failed granted jobs at build): only those jobs' gate failures,
+        client or improvement lane; the miner's other failures and counters stay."""
+        now = self.seeded()
+        self.ledger.add(_outcome("imp-g", A, now - HOUR_MS, "gate", lane="improvement"))
+        why = "storage cap counted Watt's own cache (6 Dec 02:14-09:37 UTC)"
+        with self.assertRaises(DeskError) as e:
+            self.desk.void("p1", why, "gate")  # a pass is no gate failure
+        self.assertEqual(e.exception.status, 404)
+        with self.assertRaises(DeskError) as e:
+            self.desk.void("g1", why, "timeout")
+        self.assertIn("gate failures (gate)", str(e.exception))
+        out = self.desk.void("g1", why, "gate")
+        self.assertEqual((out["kind"], [v["hotkey"] for v in out["voided"]]), ("gate", [A]))
+        self.assertEqual(self.desk.failed[A], 4)  # 5 before
+        self.desk.void("imp-g", why, "gate")
+        self.assertEqual(self.desk.failed[A], 4, "an improvement try is not in the count")
+        self.assertEqual(self.desk.void("g1", "twice", "gate")["already_void"], 1)
+        self.assertEqual(self.desk.failed[A], 4, "twice: nothing")
+        void = {o.job: o.void for o in self.ledger.outcomes if o.hotkey == A}
+        self.assertEqual(void["g1"], f"operator: {why}")
+        self.assertEqual(void["imp-g"], f"operator: {why}")
+        self.assertEqual((void["t1"], void["r1"], void["p1"]), ("", "", ""))
+        g1 = next(o for o in self.ledger.outcomes if o.job == "g1")
+        self.assertEqual((g1.s, g1.w, g1.parts["event"]), (0.0, 0.0, "void"))
+        self.assertEqual(self.desk.failed[B], 1, "another miner untouched")
+        self.assertTrue(any("gate failures voided by the operator" in x for x in self.logs))
+        doc = MinerStats(self.desk).docs([A])["miners"][A]
+        self.assertEqual(doc["windows"]["lifetime"]["gate_failed"], 4, "the count, less g1")
+        self.restart()
+        self.assertEqual(
+            next(o.void for o in self.ledger.outcomes if o.job == "g1"), f"operator: {why}"
+        )
+        self.assertEqual(self.desk.failed[A], 4)
+
+    def test_a_gate_void_reaches_the_report_and_recomputes(self) -> None:
+        self.seeded()
+        self.desk.void("g2", "the platform's fault", "gate")
+        tmp = Path(self.tmp.name) / "reports"
+        tmp.mkdir()
+        ledger = Ledger(report_dir=tmp)
+        for o in self.ledger.outcomes:
+            ledger.add(
+                JobOutcome(**{k: v for k, v in o.__dict__.items() if k not in ("s", "w", "parts")})
+            )
+        rep = ledger.report(
+            self.desk.now_ms(),
+            {A: 1, B: 2},
+            owner_hotkey=C,
+            admitted=[A, B],
+            reachable=[A, B],
+            eligible=[A, B],
+        )
+        rows = {r["job"]: r for r in rep["jobs"]}
+        self.assertEqual(rows["g2"]["void"], "operator: the platform's fault")
+        self.assertEqual(rows["g1"]["void"], "")
+        self.assertEqual(recompute(rep)["differences"], [])
 
     def test_post_operator_clear_takes_the_bearer_token(self) -> None:
         self.seeded()

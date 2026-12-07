@@ -9,7 +9,7 @@
     cadmind-einstein-operator ... launch-equal on|off|status
     cadmind-einstein-operator ... lanes-open on|off|status
     cadmind-einstein-operator ... weight-ramp [--days N] [--end] [--restart]
-    cadmind-einstein-operator ... void JOB --reason "WHY, FOR THE LOG"
+    cadmind-einstein-operator ... void JOB [JOB ...] --reason "WHY" [--kind reject|copy|gate]
 
 ``pending`` lists the key requests (hotkey, coldkey, first and last ask, client address, the miner's
 note, its place on the waitlist); ``approve`` lets the hotkey's next ``agent_key`` call take its own
@@ -25,8 +25,12 @@ sets it; refused while the lanes are open); ``lanes-open`` opens or closes the l
 them turns the launch rule off (the first time, it starts the weight ramp); ``weight-ramp``
 reads the weight ramp (its length, start, frozen launch cohort, ``p``), ``--days`` sets its length,
 ``--end`` ends it (the formula alone from the next vector on) and ``--restart`` (lanes closed only)
-forgets it so the next opening starts a new one; ``void`` makes every rejection of a job count for
-nothing (out of the miners' records, weights and rejection counts: a decline that was right). An
+forgets it so the next opening starts a new one; ``void`` makes every rejection of the named jobs
+count for nothing (out of the miners' records, weights and rejection counts: a decline that was
+right);
+``--kind copy`` their copy verdicts instead, ``--kind gate`` their gate failures (a failure the
+platform caused, not the miner: one job at a time, where the route's ``clear`` takes a miner's
+whole record). An
 approved miner still passes the entry test once before any job or weight, while the lanes are
 closed. The token file (the validator's ``--token-file``, mode 0600) is read, never printed.
 """
@@ -111,15 +115,19 @@ def parser() -> argparse.ArgumentParser:
         help="give back its admission (only if it had passed its entry test)",
     )
     p = sub.add_parser(
-        "void", help="make every rejection (or copy verdict) of a job count for nothing"
+        "void",
+        help="make every rejection, copy verdict or gate failure of named jobs count for nothing",
     )
-    p.add_argument("job")
+    p.add_argument("job", nargs="+", help="the job id(s)")
     p.add_argument("--reason", required=True, help="why, for the validator's log")
     p.add_argument(
         "--kind",
-        choices=("reject", "copy"),
+        choices=("reject", "copy", "gate"),
         default="reject",
-        help="what to void: its rejections (default) or its copy verdicts",
+        help=(
+            "what to void: its rejections (default), its copy verdicts, or its gate failures "
+            "(a failure the platform caused)"
+        ),
     )
     p = sub.add_parser("launch-equal", help="the launch rule: on, off, or its status")
     p.add_argument("switch", choices=("on", "off", "status"))
@@ -176,12 +184,25 @@ def main(argv: list[str] | None = None) -> int:
             {"hotkey": a.hotkey, "reason": a.reason, "readmit": a.readmit},
         )
     elif a.command == "void":
-        code, out = call(
-            a.validator,
-            token,
-            "POST",
-            "/v1/operator/void",
-            {"job": a.job, "reason": a.reason, "kind": a.kind},
+        # one call per job: a job with nothing to void (404) does not stop the others
+        jobs = list(dict.fromkeys(a.job))
+        rows = [
+            call(
+                a.validator,
+                token,
+                "POST",
+                "/v1/operator/void",
+                {"job": job, "reason": a.reason, "kind": a.kind},
+            )
+            for job in jobs
+        ]
+        code = next((c for c, _ in rows if c != 200), 200)
+        out = (
+            rows[0][1]
+            if len(rows) == 1
+            else [
+                {"job": j, "status": c, "answer": o} for j, (c, o) in zip(jobs, rows, strict=True)
+            ]
         )
     elif a.command == "approve":
         code, out = call(a.validator, token, "POST", "/v1/operator/approve", {"hotkey": a.hotkey})

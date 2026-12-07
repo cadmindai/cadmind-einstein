@@ -308,7 +308,7 @@ contact@cadmind.ai). It asks the validator to take the key (and, while the hotke
 asks again, logging its place; pass `--contact` with a short note on how to reach you), takes the entry test once, then polls for jobs and runs your agent CLI on each,
 restricted to the Watt MCP server and one local tool, `fetch_to_workspace`, which downloads a source from your own
 connection (many sites refuse the platform's address) and uploads it into the job's workspace
-(`cadmind_einstein/fetch_mcp.py`; fenced to public http(s) addresses, 20 s and 25 MB a download; `--no-local-fetch`
+(`cadmind_einstein/fetch_mcp.py`; fenced to public http(s) addresses, 20 s and 15 MB a download; `--no-local-fetch`
 turns it off; see [docs/MINER.md](docs/MINER.md)). Claude Code's CLI runs isolated from your own Claude Code
 configuration: no user settings (`--setting-sources project,local`), no slash commands or skills, no `CLAUDE.md` and
 no auto-memory, so the agent learns Watt from `watt_guide` alone (`--agent-user-settings` lets your user settings back
@@ -466,7 +466,7 @@ Every answer on these routes is signed by the validator's hotkey (`X-Einstein-Va
 | `GET`/`POST /v1/operator/lanes_open {on}` | the open lanes' switch (off by default), read or set at runtime: `{lanes_open, was, launch_equal}`; opening the lanes turns the launch rule off ([`DESIGN.md`](DESIGN.md) section 14) and, the first time, starts the weight ramp |
 | `GET`/`POST /v1/operator/weight_ramp {days?, end?, restart?}` | the weight ramp from equal weights to the formula: `{days, from_ms, ended_ms, cohort, p, ramping, lanes_open}`; `days` sets its length (0 to 365), `end` ends it now, `restart` (`409` while the lanes are open) forgets it so the next opening starts a new one |
 | `POST /v1/operator/release {job, reason}` | take a client job back from the miner working it; nobody scored |
-| `POST /v1/operator/void {job, reason}` | every rejection of the job counts for nothing: out of the records, weights and rejection counts |
+| `POST /v1/operator/void {job, reason, kind?}` | every rejection of the job counts for nothing: out of the records, weights and rejection counts; `kind` `copy` voids its copy verdicts, `gate` its gate failures (a failure the platform caused); `cadmind-einstein-operator void JOB [JOB ...] --kind gate --reason WHY` |
 
 ### Public routes (no auth)
 

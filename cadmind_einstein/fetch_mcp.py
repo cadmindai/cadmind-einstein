@@ -18,7 +18,7 @@ server-side fetch would be (the agent may be steered to ask for anything):
   each in turn until one answers: a host whose IPv6 address comes first is still reached over IPv4
   when this machine's IPv6 has no route (``Network is unreachable``, 2026-10-19..21);
 - every redirect (at most 5) is checked again;
-- 5 s to connect, 20 s for the whole download, and the platform's 25 MB document cap.
+- 5 s to connect, 20 s for the whole download, and the platform's 15 MB per-file cap.
 
 Two more tools only read: ``time_left()`` (the job's deadline, from the file the miner writes) and
 ``research_sources(workspace)`` (the workspace's stored sources with the number of values citing
@@ -66,8 +66,22 @@ the number of values that cite it, the stored files no source declares, and the 
 client's things that are estimates -- so the builder reconciles what it researched with the spec
 before it builds (a builder's stored source or note often held the right fact while the design
 used another)."""
-MAX_BYTES = 25_000_000
-"""The platform's document cap (the hosted fetch's): larger is refused before it is uploaded."""
+MAX_BYTES = 15_000_000
+"""The platform's per-file storage cap (15 MB, the hosted fetch's and the upload route's):
+larger is refused before it is uploaded. It was 25 MB, which let a download through that the
+platform then refused to store; the two limits agree at 15 MB."""
+
+
+def _mb(n: int) -> str:
+    return f"{n / 1_000_000:.3g}"
+
+
+def too_large(url: str, size: int, max_bytes: int, *, at_least: bool = False) -> str:
+    """The refusal of a document over the cap: ``too large: N MB, limit 15 MB``."""
+    n = f"over {_mb(size)}" if at_least else _mb(size)
+    return f"{url} is too large: {n} MB, limit {_mb(max_bytes)} MB"
+
+
 CONNECT_S = 5.0
 TIMEOUT_S = 20.0
 MAX_REDIRECTS = 5
@@ -215,7 +229,7 @@ def download(
             phase = f"not downloaded within {timeout_s:g} s"
             declared = int(resp.getheader("Content-Length") or 0)
             if declared > max_bytes:
-                raise FetchError(f"{current} is {declared} bytes, over the {max_bytes}-byte cap")
+                raise FetchError(too_large(current, declared, max_bytes))
             chunks, total = [], 0
             while True:
                 left = deadline - time.monotonic()
@@ -228,7 +242,7 @@ def download(
                     break
                 total += len(chunk)
                 if total > max_bytes:
-                    raise FetchError(f"{current} is over the {max_bytes}-byte cap")
+                    raise FetchError(too_large(current, total, max_bytes, at_least=True))
                 chunks.append(chunk)
             ctype = (resp.getheader("Content-Type") or "").split(";")[0].strip().lower()
             return Download(url, current, resp.status, ctype, b"".join(chunks))
@@ -342,7 +356,7 @@ TOOL_SCHEMA: dict[str, Any] = {
         "Answers the stored path, sha256, size, type and date for the `source` record (add "
         'fetched_by = "builder"), and the text of an HTML or text page; a stored PDF is read with '
         "read_file (by pages; a page with no text: view_image with page). Public http(s) "
-        "addresses only, 25 MB at most, 20 s. One fetch of the workspace's budget, as `fetch`."
+        "addresses only, 15 MB at most, 20 s. One fetch of the workspace's budget, as `fetch`."
     ),
     "inputSchema": {
         "type": "object",

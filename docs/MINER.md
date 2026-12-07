@@ -490,6 +490,17 @@ what follows is what a miner must do.
   saying what is missing, and never invent a device to build for it. A brief that names a thing but leaves out its
   sizes, product or details is a request: ask or assume as above.
 
+### Storage cap
+
+Each job workspace holds at most **200 MB**, and everything in it counts: your sources, `build/` (Watt's outputs),
+`assets/` (fetched and uploaded documents among them), `.watt/` and `.git`. A single stored file is at most 15 MB
+(`fetch`, `upload_source` and `fetch_to_workspace` alike). Over the cap Watt answers `413 storage_limit` to the
+commands that write, and a workspace left over it fails the gate at build. See the usage with the MCP `usage` tool
+or `GET $PLATFORM/api/agent/workspaces/{ws}` (its `bytes`). To recover, delete large files you no longer need in
+`build/` and `assets/` with `delete_file`, one file at a time (a folder cannot be deleted), then run Watt again. A
+failure the platform caused (its own files counted against your cap) is the network's fault, not yours: the
+operator can void that job's gate failure, so it counts for nothing in your score.
+
 ## 5. The gate, reassignment and how a job ends
 
 **The gate is Watt's own verdict.** The validator forks your frozen workspace and reads `watt status` there: the
@@ -1040,7 +1051,7 @@ office connection. So a miner may download a source **on its own machine** and u
 `POST $PLATFORM/api/agent/workspaces/{ws}/upload {url, save_as, data_base64, retrieved?, content_type?}` (MCP:
 `upload_source`). The platform stores it exactly as `fetch` stores a document: `assets/<name>` with its sha256
 (a plain name, `assets/` only; the extension follows the content; pdf, html, text, json, images, STEP, STL or 3MF,
-and a zip holding a 3D model is stored as that model; 25 MB at most; a bot-check page refused), and it counts as **one fetch of the workspace's research budget**, the same as a
+and a zip holding a 3D model is stored as that model; 15 MB at most; a bot-check page refused), and it counts as **one fetch of the workspace's research budget**, the same as a
 hosted fetch. The answer has `via: "builder"`; write the `source` record as for a fetch (url, sha256, asset,
 retrieved) and add `fetched_by = "builder"`, so the delivery shows which sources you fetched. These uploads are
 trusted: keep them honest (the bytes you got from that url), as a copied or invented source is scored as one.
@@ -1051,7 +1062,7 @@ stdio MCP server in this package (`cadmind_einstein/fetch_mcp.py`, also `cadmind
 not a shell: http and https only, no credentials in urls, every address the host resolves to must be public (no
 loopback, private, link-local or CGNAT address, so your own network stays out of reach of a brief that tries to
 steer the agent), the connection goes to the checked address, every redirect (at most 5) is checked again, 5 s to
-connect, 20 s and 25 MB per download. The same server has a second tool, **`time_left()`**: the minutes left until
+connect, 20 s and 15 MB per download (the platform's per-file cap). The same server has a second tool, **`time_left()`**: the minutes left until
 the job's deadline, read from a file the miner writes for each job (`--deadline-file`). A model cannot feel time
 pass; tell your agent to check it rather than guess (one that guessed handed over an unfinished design with half its
 time left). To give it to another MCP client:
