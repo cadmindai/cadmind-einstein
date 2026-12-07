@@ -7,6 +7,15 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.42] - 2026-12-07
+
+### Fixed
+
+- **A job the client cancelled reads as `void` in the miner's own view, not `failed`.** A cancel never scored
+  anyone (it writes no outcome, so it counts in neither the rating nor the weight), but the attempt view on
+  `/v1/jobs/work`'s verdicts and `POST /v1/jobs/verdict` called it a failure. Its `why` is "cancelled by the
+  client".
+
 ## [0.6.41] - 2026-12-07
 
 ### Fixed
