@@ -2730,7 +2730,8 @@ class Desk:
         /v1/jobs/verdict``) -- nothing of the client or of another miner beyond what its receipt
         shows. ``state``: assigned | working (its job in hand), judging (submitted, no verdict
         yet; an improvement try until the judge's word is in the ledger), passed, failed, or void
-        (counted for nothing: the validator's or the network's side, or the operator's void).
+        (counted for nothing: the validator's or the network's side, the client's cancel, or the
+        operator's void).
         ``why``: on a failure or a void, what ended it (a gate failure: what the gate found, the
         receipt's words). ``points``: its weight points now (``rating_points``: its rating points),
         None while it has no outcome. ``id``: the verdict's id, what ``work``'s ``ack`` echoes."""
@@ -2738,7 +2739,9 @@ class Desk:
             state = job.state if job.current is a else "judging"
         elif job.kind == "improvement" and a.kind == "pass" and o is None:
             state = "judging"  # passed the gate: the judge compares it with the delivered version
-        elif a.kind in UNCOUNTED or (o is not None and o.void):
+        elif a.kind in UNCOUNTED or a.kind == "cancelled" or (o is not None and o.void):
+            # a client's cancel scores nobody (:meth:`cancel` writes no outcome); it is not in
+            # UNCOUNTED only because the job ends with it, so no attempt cap applies
             state = "void"
         elif (o.kind if o is not None else a.kind) == "pass":
             state = "passed"

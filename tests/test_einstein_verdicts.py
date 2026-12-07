@@ -201,6 +201,20 @@ class TestTheMinersOwnJob(_Case):
         self.assertIn("did not pass the Watt gate", got["why"])
         self.assertFalse({"brief", "attempts", "result", "workspace"} & set(got))
 
+    def test_a_job_the_client_cancelled_is_void_not_failed(self) -> None:
+        """2026-12-07: a cancelled job showed as failed in the miner's own list, while it scores
+        nothing (no outcome in the ledger)."""
+        self.p.queue.append({"job": "j1", "brief": "A hook."})
+        self.tick()
+        hk = self.holder("j1")
+        self.desk.work(hk)
+        self.desk.accept(hk, "j1")
+        self.desk.cancel("j1")
+        got = self.desk.mine(hk, "j1")
+        self.assertEqual((got["state"], got["passed"], got["points"]), ("void", False, None))
+        self.assertEqual(got["why"], "cancelled by the client")
+        self.assertNotIn("j1", self.desk.ledger.latest_of(hk))
+
 
 class TestService(_Case):
     def setUp(self) -> None:
