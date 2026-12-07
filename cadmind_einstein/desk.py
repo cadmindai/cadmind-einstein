@@ -2726,8 +2726,8 @@ class Desk:
         return sorted(views, key=lambda v: (v["submitted_ms"] or v["assigned_ms"], v["job"]))
 
     def _attempt_view(self, job: Job, a: Attempt, o: JobOutcome | None) -> dict[str, Any]:
-        """Under the lock: one attempt as its miner reads it (``work``'s ``verdicts``, ``GET
-        /v1/jobs/{job}``) -- nothing of the client or of another miner beyond what its receipt
+        """Under the lock: one attempt as its miner reads it (``work``'s ``verdicts``, ``POST
+        /v1/jobs/verdict``) -- nothing of the client or of another miner beyond what its receipt
         shows. ``state``: assigned | working (its job in hand), judging (submitted, no verdict
         yet; an improvement try until the judge's word is in the ledger), passed, failed, or void
         (counted for nothing: the validator's or the network's side, or the operator's void).
@@ -2768,7 +2768,7 @@ class Desk:
         return view
 
     def mine(self, hotkey: str, job_id: str) -> dict[str, Any]:
-        """``GET /v1/jobs/{job}`` signed by a miner: its own last attempt at ``job_id``
+        """``POST /v1/jobs/verdict {job}``, signed by a miner: its own last attempt at ``job_id``
         (:meth:`_attempt_view`); 404 when it has none, whether or not the job exists."""
         with self._lock:
             job = self.jobs.get(job_id)

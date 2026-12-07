@@ -7,6 +7,15 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A miner reads its verdict on a route the validator's front door serves: `POST /v1/jobs/verdict {job}`.**
+  0.6.40 documented a signed `GET /v1/jobs/{job}`, which the public proxy does not route (a miner got 404), and
+  routing it would expose the platform's Bearer view of that path. The new route is signed like `accept` and
+  `submit` and answers what the GET did: the miner's own last attempt at the job (`assigned`, `working`,
+  `judging`, `passed`, `failed` with why, or `void`); 404 when it has none, another miner's job or an unknown one
+  alike. The signed GET is gone; `GET /v1/jobs/{job}` is the platform's Bearer view only.
+
 ## [0.6.40] - 2026-12-07
 
 Version 0.6.39 was skipped: its tag was published by mistake on the wrong commit and withdrawn within minutes

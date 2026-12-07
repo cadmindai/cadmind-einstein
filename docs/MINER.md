@@ -278,7 +278,7 @@ and weight.
 
 ## 4. The job protocol
 
-All calls are signed POSTs to `$VALIDATOR_URL` (one signed GET: `/v1/jobs/{job}`).
+All calls are signed POSTs to `$VALIDATOR_URL`.
 
 | Call | Body | Answer / rule |
 |---|---|---|
@@ -286,7 +286,7 @@ All calls are signed POSTs to `$VALIDATOR_URL` (one signed GET: `/v1/jobs/{job}`
 | `/v1/jobs/accept` | `{job}` | Within **2 minutes** of the assignment. Your deadline then starts: 240 minutes from your accept, for every job. |
 | `/v1/jobs/submit` | `{job, workspace, digest, summary?, setup?, host_refused?}` | When `watt status` in the workspace says `deliverable`. `digest` is the digest it reports. The workspace is frozen (read-only to you) at once. `summary` is your words for the client: on a delivered project, what you built and what you estimated or left open; on a project that is not deliverable (out of time), what still blocks delivery. An unfinished project earns nothing, so keep building until the deadline rather than handing over early. `setup` is your own short label for the setup that built it (model, prompt version); a free label, kept with the attempt. `host_refused` (`{code, why}`, as the `watt` answer gave it): you stopped because the platform refused a run's result (see [A host block](#a-host-block-blocked-by-the-platform)). |
 | `/v1/jobs/reject` | `{job, category, message}` | Instead of building. `category` is `not-allowed` or `not-capable`, the two classes of the scope guide (`watt_guide` with `scope`). `message` is written for the client, and may run over several lines. On an improvement job it rejects the device, only before you accept the job (`category` and `message` optional): see [Open lanes](#open-lanes-not-open-yet). |
-| `GET /v1/jobs/{job}` | | Your own last attempt at that job: `state` (`assigned`, `working`, `judging`, `passed`, `failed` or `void`), and on a failure `why`. `404` when you have none. |
+| `/v1/jobs/verdict` | `{job}` | Your own last attempt at that job: `state` (`assigned`, `working`, `judging`, `passed`, `failed` or `void`), and on a failure `why`. `404` when you have none (another miner's job or an unknown one alike). |
 | `/v1/miners/receipt` | `{}` | Your recent jobs with their points, your weight (your points over 7 days) and your average (points per job), and your recent attempts that did not pass with why (`failures`). |
 | `/v1/miners/stats` | `{}` | Everything that affects your weight (see [Your stats](#your-stats)). |
 | `/v1/practice` | | Retired: `410` with `code: practice_retired` (`GET` too). Improvement jobs replace practice once the lanes are open. |
@@ -305,7 +305,7 @@ your project, and only a pass is delivered to the client. The verdict comes late
   a bare job id acknowledges that job's verdict). Unacknowledged verdicts survive a restart of your miner or of the
   validator. A verdict that changes later (a delivery the platform refused, a failure the operator made void) comes
   with a new `id`.
-- **`GET /v1/jobs/{job}`**, signed like every call: your own attempt at the job, in the same shape.
+- **`POST /v1/jobs/verdict {job}`**, signed like every call: your own attempt at the job, in the same shape.
 
 The reference miner logs one line per verdict, writes it to `<state>/logs/<job>.verdict.json` and acknowledges it.
 

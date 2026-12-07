@@ -1,7 +1,8 @@
 """The verdict reaches the miner: a submit starts the validator's judging, and the verdict -- passed
 or failed with the gate's why, its points -- comes on the miner's next ``work`` polls until it
-acknowledges it (``ack``), across a restart of either side, and on ``GET /v1/jobs/{job}`` signed by
-the miner (its own attempt only). The reference miner logs each verdict, records it and acks it."""
+acknowledges it (``ack``), across a restart of either side, and on ``POST /v1/jobs/verdict {job}``
+signed by the miner (its own attempt only). The reference miner logs each verdict, records it and
+acks it."""
 
 from __future__ import annotations
 
@@ -232,7 +233,7 @@ class TestService(_Case):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"{}")
 
-    def test_work_tells_and_acks_and_the_signed_get_reads_the_miners_own_attempt(self) -> None:
+    def test_work_tells_and_acks_and_verdict_reads_the_miners_own_attempt(self) -> None:
         hk = self.run_job("j1", good=False)
         other = B if hk == A else A
         code, w = self.call(hk, "/v1/jobs/work", {})
@@ -241,25 +242,32 @@ class TestService(_Case):
         self.assertEqual((code, "verdicts" in w), (200, False))
         code, w = self.call(hk, "/v1/jobs/work", {"ack": "j1/gate"})  # not a list: ignored
         self.assertEqual(code, 200)
-        # GET /v1/jobs/{job}: the miner's own attempt, its answer signed (``signed`` checks it)
-        code, got = self.call(hk, "/v1/jobs/j1", {}, method="GET")
+        # POST /v1/jobs/verdict: the miner's own attempt, its answer signed (``signed`` checks it)
+        code, got = self.call(hk, "/v1/jobs/verdict", {"job": "j1"})
         self.assertEqual((code, got["state"], got["passed"]), (200, "failed", False))
         self.assertIn("did not pass the Watt gate", got["why"])
-        self.assertEqual(self.call(other, "/v1/jobs/j1", {}, method="GET")[0], 404)
-        self.assertEqual(self.call(hk, "/v1/jobs/nope", {}, method="GET")[0], 404)
+        # another miner's job, an unknown one and no job at all: the same 404
+        gone = (404, {"error": "no such job"})
+        self.assertEqual(self.call(other, "/v1/jobs/verdict", {"job": "j1"}), gone)
+        self.assertEqual(self.call(hk, "/v1/jobs/verdict", {"job": "nope"}), gone)
+        self.assertEqual(self.call(hk, "/v1/jobs/verdict", {})[0], 404)
+        # the miner reads nothing on GET /v1/jobs/{job}: that is the platform's Bearer view only
+        self.assertEqual(self.call(hk, "/v1/jobs/j1", {}, method="GET")[0], 401)
         # the platform's Bearer view is as it was; without either credential, refused
         code, full = self.bearer("/v1/jobs/j1")
         self.assertEqual((code, full["job"], len(full["attempts"])), (200, "j1", 1))
         self.assertEqual(self.bearer("/v1/jobs/j1", token="")[0], 401)
         self.assertEqual(self.bearer("/v1/jobs/j1", token="wrong")[0], 401)  # noqa: S106 -- a wrong token
 
-    def test_a_forged_signed_get_is_refused(self) -> None:
+    def test_a_forged_verdict_request_is_refused(self) -> None:
         hk = self.run_job("j1", good=False)
         auth = btauth.sign(
-            KEYS[hk], method="GET", path="/v1/jobs/other", body=b"",
+            KEYS[hk], method="POST", path="/v1/jobs/verdict", body=b'{"job": "other"}',
             receiver_ss58=VALIDATOR.ss58_address,
         )  # fmt: skip
-        req = urllib.request.Request(self.base + "/v1/jobs/j1", headers=auth)  # noqa: S310
+        req = urllib.request.Request(  # noqa: S310 -- loopback
+            self.base + "/v1/jobs/verdict", data=b'{"job": "j1"}', headers=auth, method="POST"
+        )
         with self.assertRaises(urllib.error.HTTPError) as e:
             urllib.request.urlopen(req, timeout=10)  # noqa: S310 -- loopback
         self.assertEqual(e.exception.code, 401)

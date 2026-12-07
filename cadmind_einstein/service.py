@@ -23,11 +23,12 @@ the metagraph):
   assigned_ms, submitted_ms, why?, void?}`` (``why``: a failure's reason, the receipt's words);
   told on every poll until the miner echoes their ``id`` in ``ack`` (a list; a bare job id acks
   that job's verdict), and again when a verdict changes (:meth:`.desk.Desk.work`);
-- ``GET /v1/jobs/{job}`` -- the miner's own last attempt at the job, in the same shape (``state``
-  assigned, working, judging, passed, failed or void); 404 when it has none;
+- ``POST /v1/jobs/verdict {job}`` -- the miner's own last attempt at the job, in the same shape
+  (``state`` assigned, working, judging, passed, failed or void); 404 when it has none, or the job
+  is another miner's or unknown;
 - ``POST /v1/jobs/accept {job}``, ``POST /v1/jobs/submit {job, workspace, digest, summary?,
   setup?, host_refused?}`` (``{job, state: "judging"}``: the hand-over starts the validator's
-  judging, not the delivery; the verdict comes on ``work`` and ``GET /v1/jobs/{job}``;
+  judging, not the delivery; the verdict comes on ``work`` and ``verdict``;
   410 for a job its client cancelled; ``summary``: the builder's words on what blocks delivery;
   ``host_refused`` (``{code, why}`` or its why): the builder stopped because the platform refused
   its Watt runs' results, which the validator's own guard run then reproduces);
@@ -52,11 +53,11 @@ median job time: the platform's single queue computes positions and ETAs), ``POS
 download, stars, change request or refund; a ``trust`` is ignored; ``kind: forget`` when the client
 deleted the job: its calibration archive goes; on an improvement try, ``job`` its try id, also
 the answer to its offer: ``accepted``, ``try_again``, ``not_interested`` or ``withdrawn``),
-``GET /v1/jobs/{job}`` (the whole job: a request without the Bearer token but signed by a miner
-is the miner's view above), ``GET /v1/scores``, ``POST
-/v1/weights/close`` (the hour's report now: dry runs), ``GET /v1/chain`` (our stake share, kappa,
-the weights path), ``GET /v1/stats/miners?hotkeys=a,b`` (the stats of up to 20 hotkeys: the
-platform's miner dashboard; each with ``key_request``, its own request's state and place on the
+``GET /v1/jobs/{job}`` (the whole job; a miner reads its own attempt with ``verdict`` above),
+``GET /v1/scores``, ``POST /v1/weights/close`` (the hour's report now: dry runs), ``GET
+/v1/chain`` (our stake share, kappa, the weights path), ``GET /v1/stats/miners?hotkeys=a,b`` (the
+stats of up to 20 hotkeys: the platform's miner dashboard; each with ``key_request``, its own
+request's state and place on the
 waitlist, never its note). Onboarding (the operator; ``cadmind-einstein-operator``): ``GET
 /v1/operator/key_requests?state=pending|approved|refused|revoked|all``, ``POST /v1/operator/approve
 {hotkey}``, ``POST /v1/operator/refuse {hotkey, reason}`` and ``POST /v1/operator/revoke {hotkey,
@@ -583,38 +584,11 @@ def serve(
             self.wfile.write(data)
             return True
 
-        def _miner_get(self) -> None:
-            """``GET /v1/jobs/{job}`` signed by a miner: its own attempt at the job."""
-            if not self._gate(True):
-                return
-            try:
-                caller = verify(
-                    dict(self.headers.items()),
-                    b"",
-                    method="GET",
-                    path=self.path,
-                    self_hotkey_ss58=validator_hotkey,
-                )
-            except Exception:  # noqa: BLE001 -- one refusal for every auth failure, echoing nothing
-                self._send(401, {"error": "btauth/1 signature required"})
-                return
-            try:
-                self._send(200, desk.mine(str(caller.hotkey_ss58), self.path.split("/", 3)[3]))
-            except DeskError as e:
-                self._send(e.status, _refusal(e))
-
         def do_GET(self) -> None:
             if self._public():
                 return
             if self.path == "/v1/practice":
                 self._send(410, PRACTICE_RETIRED)
-                return
-            if (
-                self.path.startswith("/v1/jobs/")
-                and not self.headers.get("Authorization")
-                and self.headers.get("X-Bittensor-Hotkey")
-            ):
-                self._miner_get()
                 return
             if not self._bearer():
                 return
@@ -758,6 +732,8 @@ def serve(
                                 _host_refused_of(body.get("host_refused")),
                             ),
                         )
+                    elif self.path == "/v1/jobs/verdict":
+                        self._send(200, desk.mine(hk, str(body.get("job") or "")))
                     elif self.path == "/v1/jobs/reject":
                         self._send(
                             200,
