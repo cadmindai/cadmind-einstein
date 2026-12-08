@@ -29,7 +29,7 @@ PROVIDER_NOTICES = (
     # job ff65246e09a5 (2026-12-08), word for word
     (
         "API Error: 402 This request's estimated maximum cost of $1.16 exceeds your available"
-        " balance of $1.12. Add credits: https://saygm.com/topup. Try shortening the conversation"
+        " balance of $1.12. Add credits: https://example.com/topup. Try shortening the conversation"
         " or attachments, or lowering max output tokens."
     ),
     'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
