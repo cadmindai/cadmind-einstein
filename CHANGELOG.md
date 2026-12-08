@@ -7,6 +7,16 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.43] - 2026-12-08
+
+### Changed
+
+- **The reference miner treats each thing the brief asks as a need the device meets.** Watt (language 0.15) now
+  warns of an ask of the brief that no need takes up (`brief/asks.toml` when the platform sends one, else the brief's
+  own sentences) and lists it to the client; it will refuse one on a no-questions job later. The miner's prompt, its
+  final pass and `docs/MINER.md` say so: on a no-questions job a missing ask is fixed in the final pass, never
+  declared.
+
 ## [0.6.42] - 2026-12-07
 
 ### Fixed
