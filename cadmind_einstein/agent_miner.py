@@ -949,9 +949,36 @@ HOST_WHY = "the platform refused a Watt run's result"
 _NO_RESPONSE = "No response requested."
 """What Claude Code's CLI answers when a resumed session does not call the model at all (2026-10-21:
 a job lost 157 minutes after a run that ended with no output)."""
-LIMIT = re.compile(r"you've hit your [^\n]*limit", re.IGNORECASE)
-"""A model provider's usage-limit notice ("You've hit your weekly limit · resets ..."): the CLI's
-words, never the builder's, so never the client's ``summary``."""
+LIMIT = re.compile(
+    r"you(?:'|\u2019)ve hit your [^\n]*limit"  # "You've hit your weekly limit · resets ..."
+    r"|\bAPI Error\b"  # the CLI's failed call: "API Error: 402 ...", "API Error: 529 ..."
+    r"|\b(?:HTTP|status|error|code)\W{0,3}(?:401|402|403|429|500|502|503|504|529)\b"
+    r"|\b(?:401|402|429|529)\s+(?:Unauthorized|Payment Required|Too Many Requests|Overloaded)\b"
+    r"|\b(?:exceeds|exceeded|insufficient|low)\s+(?:your\s+)?(?:available\s+)?(?:credit\s+)?balance\b"
+    r"|\bcredit balance is too low\b"
+    r"|\brate[ _-]?limit(?:ed\b|_error\b|\s+(?:reached|exceeded|hit)\b)|\btoo many requests\b"
+    r"|\boverloaded_error\b|\b(?:API|server|servers|service)\s+(?:is\s+|are\s+)?overloaded\b"
+    r"|\b(?:authentication_error|invalid (?:x-)?api[ -]key|invalid_api_key|permission_error)\b",
+    re.IGNORECASE,
+)
+"""A model provider stopping the agent, in the CLI's or the provider's own words: a usage limit
+("You've hit your weekly limit · resets ..."), an ``API Error``, an HTTP status said as one (401,
+402, 403, 429, 5xx), a balance exceeded or too low (402: "This request's estimated maximum cost
+... exceeds your available balance"), a rate limit reached (429), an overloaded API (529), an
+authentication or API-key error (401). Never the builder's words, so never the client's
+``summary``; never resumed (the next run would hit it again); and the miner checks that its agent
+answers again (:func:`probe_agent`) before it takes another job."""
+
+
+def provider_stop(text: str) -> str:
+    """The provider's notice in an agent's final output, cut short ('' when there is none):
+    :data:`LIMIT` anywhere in the output's last lines, where the CLI prints why it stopped."""
+    tail = "\n".join(text.strip().splitlines()[-5:])
+    got = LIMIT.search(tail)
+    if not got:
+        return ""
+    line = next((ln for ln in tail.splitlines() if LIMIT.search(ln)), got.group(0))
+    return " ".join(line.split())[:200]
 
 
 class ClaudeSession:
@@ -1072,6 +1099,36 @@ def probe_agent(
     return ""
 
 
+PROVIDER_RECHECK_S = (60.0, 300.0, 900.0, 1800.0, 3600.0)
+"""The waits between the checks of an agent a model provider stopped, before it takes a job again
+(the last one repeated up to :data:`PROVIDER_RECHECKS` checks in all)."""
+PROVIDER_RECHECKS = 30
+"""Checks after which a miner whose agent still does not answer stops (about a day)."""
+
+
+def recheck_agent(answers: Callable[[], str], notice: str, *, log: Any, sleep: Any = None) -> bool:
+    """After a model provider stopped the agent on a job (``notice``): its startup check
+    (:func:`probe_agent`, through ``answers``) is run again, waiting between tries, until the agent
+    answers; True then. False when it still does not after :data:`PROVIDER_RECHECKS` checks: the
+    miner stops, as at startup, rather than take a client's job it cannot build."""
+    for n in range(PROVIDER_RECHECKS):
+        why_not = answers()
+        if not why_not:
+            log("agent check: the agent answers again; taking jobs")
+            return True
+        wait = PROVIDER_RECHECK_S[min(n, len(PROVIDER_RECHECK_S) - 1)]
+        log(
+            f"agent check after a provider stop ({notice[:120]}): {why_not}. No job is taken; "
+            f"checking again in {wait:g} s (top up the agent's credit or fix its login meanwhile)"
+        )
+        (sleep or time.sleep)(wait)
+    log(
+        f"the agent still does not answer after {PROVIDER_RECHECKS} checks: stopping. Fix the "
+        "miner's agent setup (its credit, its login, its key) and start it again"
+    )
+    return False
+
+
 def agent_launchable(argv: list[str]) -> str:
     """Why ``argv``'s program cannot be started ('' when it can): checked before any work is asked,
     so a broken setup never takes a client's job (v0.6.6)."""
@@ -1154,8 +1211,8 @@ def build(
         if left_s <= RESUME_MIN_LEFT_S:
             break
         left_min = int(left_s // 60)
-        if LIMIT.search(last):
-            log(f"{job}: the model provider's usage limit stopped the agent: not resumed")
+        if provider_stop(last):
+            log(f"{job}: the model provider stopped the agent ({provider_stop(last)}): not resumed")
             break
         if session is None:
             log(
@@ -1198,7 +1255,8 @@ def outcome(job: str, ws: str, text: str, *, setup: str = "") -> tuple[str, dict
     a delivered project's closing lines, which open with what was built and what was missed, and
     the last ones of a text that ends with no ``DONE``, where the end says where the work stopped):
     on a delivered project too, the builder's notes (what it estimated, what is open) reach the
-    client. A usage-limit notice (:data:`LIMIT`) is never sent as the builder's words. A
+    client. A model provider's notice (:data:`LIMIT`: a usage limit, a 402 balance, a rate
+    limit, an overloaded API, an authentication error) is never sent as the builder's words. A
     ``HOST_REFUSED`` line adds ``host_refused`` (``{code, why}``) to the submit: the validator's own
     run reproduces it and ends the round blocked by the platform, against nobody."""
     rej, fin = _REJECT.search(text), _DONE.search(text)
@@ -1942,10 +2000,13 @@ def main(argv: list[str] | None = None) -> int:
             "--agent-command) and start it again"
         )
         return 2
-    if not a.no_agent_probe:
+
+    def agent_answers() -> str:
+        """Why the agent does not answer the test prompt ('' when it does): at startup, and again
+        after a model provider stopped it on a job (:func:`provider_stop`)."""
         probe_file = a.state / "probe.txt"
         _write_private(probe_file, PROBE_PROMPT)
-        why_not = probe_agent(
+        return probe_agent(
             agent_argv(
                 a, prompt=PROBE_PROMPT, prompt_file=probe_file, mcp_file=mcp_file, ws="", job=""
             ),
@@ -1953,6 +2014,9 @@ def main(argv: list[str] | None = None) -> int:
             stdin=PROBE_PROMPT if a.agent_command else None,
             env=agent_env(a),
         )
+
+    if not a.no_agent_probe:
+        why_not = agent_answers()
         if why_not:
             log(
                 f"cannot start: the agent does not answer a test prompt ({why_not}). Check, as the "
@@ -1979,6 +2043,8 @@ def main(argv: list[str] | None = None) -> int:
 
     stop = threading.Event()
     lane = Lane(a)
+    provider_stopped = {"notice": ""}
+    """the provider notice that stopped the agent on the last job ('' when none)"""
     said_lane: tuple[str, float] | None = None
 
     def any_busy() -> bool:
@@ -2220,6 +2286,12 @@ def main(argv: list[str] | None = None) -> int:
             log(f"{job}: the job was cancelled; nothing submitted")
             return "built"
         kind, body = outcome(job, ws, got.text, setup=setup)
+        stopped = provider_stop(got.text)
+        if stopped:
+            # the provider's words are never the builder's summary (:func:`outcome`); the agent is
+            # checked again before the next job
+            provider_stopped["notice"] = stopped
+            log(f"{job}: the model provider stopped the agent ({stopped}): submitted without it")
         if kind == "reject" and improvement:
             # a device is rejected before its job is accepted, never after: a failed try
             log(f"{job}: the agent gave up on an accepted improvement job: submitted as it stands")
@@ -2321,6 +2393,12 @@ def main(argv: list[str] | None = None) -> int:
             continue
         launch_failures = 0
         done += 1
+        if provider_stopped["notice"]:
+            # a provider stop (no credit, a rate limit, an outage, a lost login): no job is taken
+            # until the agent answers the startup's test prompt again
+            notice, provider_stopped["notice"] = provider_stopped["notice"], ""
+            if not a.no_agent_probe and not recheck_agent(agent_answers, notice, log=log):
+                return finish(2)
     return finish(0)
 
 

@@ -1110,7 +1110,11 @@ This repository ships two miners:
   minutes left, is sent back **once** with the stage it is at and what to run (`watt check` for errors, the final
   `report` with mutate for an unrecorded guard): the gate would refuse it as it stands. Every submission carries a `summary` for the client: the agent's final text without its `DONE` line
   (whitespace collapsed, the last 2000 characters), or an `UNFINISHED: ...` line should the agent write one; a model
-  provider's usage-limit notice is never sent as the builder's words. A `REJECT` message runs to the end of the
+  provider's notice is never sent as the builder's words: a usage limit ("You've hit your ... limit"), an
+  `API Error`, a 402 balance exceeded or too low, a 429 rate limit, a 529 overloaded API, a 401 authentication or
+  API-key error. Such a stop is never resumed, the job is submitted without it, and the miner runs its startup test
+  prompt again before it takes another job, waiting (1, 5, 15, 30, then 60 minutes between tries) until the agent
+  answers, and stops after a day of tries. A `REJECT` message runs to the end of the
   output. Each run's exit code and error output are logged (its normal output's end when the error output is empty:
   Claude Code's CLI prints a login, key, model or credit error there) and kept in the job's log. **A broken agent
   never holds a client's job:** at startup, before it asks for work, the miner runs the agent once on a test prompt

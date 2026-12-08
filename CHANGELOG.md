@@ -7,6 +7,15 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A model provider's error is never the builder's summary.** The reference miner filtered only Claude Code's
+  "you've hit your ... limit" notice; an agent stopped by its provider in any other way (an `API Error: 402` balance
+  exceeded, a 429 rate limit, a 529 overloaded API, a 401 authentication error) had that error submitted as its
+  `summary`, which the client read. The miner now recognises these, submits without them, never resumes such a run,
+  and runs its startup test prompt again before it takes another job, waiting until the agent answers (it stops
+  after a day of tries). Validator scoring is unchanged.
+
 ## [0.6.43] - 2026-12-08
 
 ### Changed

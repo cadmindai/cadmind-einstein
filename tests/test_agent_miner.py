@@ -25,6 +25,29 @@ from cadmind_einstein.agent_miner import (
     session_for,
 )
 
+PROVIDER_NOTICES = (
+    # job ff65246e09a5 (2026-12-08), word for word
+    (
+        "API Error: 402 This request's estimated maximum cost of $1.16 exceeds your available"
+        " balance of $1.12. Add credits: https://saygm.com/topup. Try shortening the conversation"
+        " or attachments, or lowering max output tokens."
+    ),
+    'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
+    "API Error: 429 rate_limit_error: This request would exceed the rate limit for your org",
+    (
+        'API Error: 401 {"type":"error","error":{"type":"authentication_error",'
+        '"message":"invalid x-api-key"}}'
+    ),
+    "Credit balance is too low",
+    "You\u2019ve hit your session limit \u00b7 resets 5pm",
+)
+"""A model provider stopping the agent, as the CLI prints it."""
+DEVICE_WORDS = (
+    "The shelf is overloaded past 30 kg, so the ribs are 4 mm now.",
+    "The load exceeds the limit at the 402 mm rail; the error is 0.2 mm.",
+)
+"""A builder's own words that only look like a provider's."""
+
 
 def ns(**kw: object) -> argparse.Namespace:
     base: dict[str, object] = {
@@ -583,7 +606,11 @@ class TestNoHandOver(unittest.TestCase):
             [("You've hit your weekly limit · resets Oct 24, 9am", False)], left_s=60 * 60
         )
         self.assertEqual(len(runs), 1)  # resuming would hit the limit again
-        self.assertTrue(any("usage limit" in m for m in logs))
+        self.assertTrue(any("the model provider stopped the agent" in m for m in logs))
+        for notice in PROVIDER_NOTICES:
+            got, runs, logs = self.run_build([(f"half done\n{notice}", False)], left_s=60 * 60)
+            self.assertEqual(len(runs), 1, notice)
+            self.assertTrue(any("the model provider stopped the agent" in m for m in logs), notice)
 
     def test_no_resume_after_done_or_reject_or_with_little_time_left(self) -> None:
         for text in ("work\nDONE d1", "REJECT not-capable: we cannot build engines"):
@@ -676,6 +703,11 @@ class TestNoHandOver(unittest.TestCase):
         # a usage-limit notice is the CLI's, never the builder's words
         limit = outcome("j", "w", "You've hit your weekly limit · resets Oct 24, 9am")[1]
         self.assertNotIn("summary", limit)
+        # so is any other provider stop (the gripper job of 2026-12-08 sent a 402 as its summary)
+        for notice in PROVIDER_NOTICES:
+            self.assertNotIn("summary", outcome("j", "w", f"Built the base.\n{notice}")[1], notice)
+        for words in DEVICE_WORDS:
+            self.assertEqual(outcome("j", "w", words)[1]["summary"], words)
         self.assertNotIn("summary", outcome("j", "w", "  \n")[1])
         kind, body = outcome("j", "w", "REJECT not-allowed: a weapon")
         self.assertEqual(
@@ -1158,6 +1190,7 @@ class TestImprovementJob(unittest.TestCase):
         admission: dict[str, Any] | None = None,
         keep_outcome: bool = False,
         rounds: dict[str, Any] | None = None,
+        probe: Any = None,
     ) -> tuple[int, list[tuple[str, dict]], str]:
         """``agent_miner.main`` against a validator whose ``work`` answer is ``work()``; an
         accepted job is added to ``self.accepted``. ``rounds`` replaces the rounds after the
@@ -1219,7 +1252,7 @@ class TestImprovementJob(unittest.TestCase):
             ),
             mock.patch.object(agent_miner, "send", send),
             mock.patch.object(agent_miner, "agent_launchable", lambda _argv: ""),
-            mock.patch.object(agent_miner, "probe_agent", lambda *_a, **_k: ""),
+            mock.patch.object(agent_miner, "probe_agent", probe or (lambda *_a, **_k: "")),
             mock.patch.object(agent_miner.time, "sleep", lambda _s: real_sleep(0.01)),
             mock.patch("sys.stdout", io.StringIO()) as out,
         ):
@@ -1253,6 +1286,63 @@ class TestImprovementJob(unittest.TestCase):
             "deadline_ms": int(time.time() * 1000) + 3_600_000,
             "no_questions": True,
         }
+
+    def test_a_provider_stop_is_submitted_without_its_words_and_the_agent_checked_again(
+        self,
+    ) -> None:
+        """The gripper job of 2026-12-08: the agent's provider answered 402 (no balance) and the
+        miner submitted that as the builder's summary, which the client read."""
+        state = {"open": True}
+        probes: list[str] = []
+        answers = iter(["the agent exited 1; stdout: API Error: 402", ""])
+
+        def probe(*_a: object, **_k: object) -> str:
+            probes.append("probe")
+            return "" if len(probes) == 1 else next(answers)
+
+        def work() -> dict[str, Any]:
+            if not state["open"]:
+                return {"job": None}
+            return self.view("j-1", "j-1" in self.accepted)
+
+        got = self.Got()
+        got.text = f"I built the jaw.\n{PROVIDER_NOTICES[0]}"
+
+        def build(_cmd: list[str], **_kw: object) -> Any:
+            state["open"] = False
+            return got
+
+        code, sent, said = self.run_miner(
+            work, build, extra=("--max-jobs", "1"), keep_outcome=True, probe=probe
+        )
+        self.assertEqual(code, 0)
+        submit = next(b for p, b in sent if p == "/v1/jobs/submit")
+        self.assertEqual(submit["job"], "j-1")
+        self.assertNotIn("summary", submit)
+        self.assertIn("j-1: the model provider stopped the agent (API Error: 402", said)
+        # the startup check, then again until it answers
+        self.assertEqual(len(probes), 3)
+        self.assertIn("agent check: the agent answers again; taking jobs", said)
+
+    def test_a_miner_whose_agent_never_answers_again_stops(self) -> None:
+        logs: list[str] = []
+        waits: list[float] = []
+        self.assertFalse(
+            agent_miner.recheck_agent(
+                lambda: "no credit", "API Error: 402", log=logs.append, sleep=waits.append
+            )
+        )
+        self.assertEqual(len(waits), agent_miner.PROVIDER_RECHECKS)
+        self.assertEqual(waits[:5], list(agent_miner.PROVIDER_RECHECK_S))
+        self.assertIn("stopping", logs[-1])
+        tries = iter(["no credit", ""])
+        waits.clear()
+        self.assertTrue(
+            agent_miner.recheck_agent(
+                lambda: next(tries), "API Error: 402", log=logs.append, sleep=waits.append
+            )
+        )
+        self.assertEqual(waits, [60.0])
 
     def test_an_improvement_job_is_built_and_submitted_like_any_job(self) -> None:
         state = {"open": True}
