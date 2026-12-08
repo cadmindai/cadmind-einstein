@@ -1196,8 +1196,8 @@ rounds, the reference miner puts it through one more, distinct step on its own m
    work) with that list and its own budget: reread the brief as the client; for each thing asked, name the concrete
    way the device could fail it in use; check each on the model with Watt, not from memory; reconcile the research
    with the spec (each source cited by a value or named unused with the reason); fix what fails, never by weakening
-   a test or a must, or say plainly what remains (on a no-questions job a thing the brief asks is fixed, never
-   declared: Watt refuses one left out); write one line per thing asked under `## Final pass` in
+   a test or a must, or say plainly what remains (on a no-questions job a thing the brief asks is fixed, not
+   declared: Watt lists one left out to the client as not met, and will refuse it later); write one line per thing asked under `## Final pass` in
    DESIGN-NOTES.md (`- <their words> | <how it could fail> | <the Watt check and its reading> | holds / fixed /
    declared`); make the project deliverable again and end with `DONE <digest>`;
 3. a new `DONE` is the version submitted; with no `DONE`, the workspace's digest is submitted when `watt status`

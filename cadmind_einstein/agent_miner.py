@@ -280,7 +280,7 @@ wrong at each step and the requirement/test proving it does not (walk the use th
 \
 a step or requirement the brief does not ask for comes only from a need, never at the cost of what \
 they did ask for, such as bulk or a looser fit); each thing the brief asks (brief/asks.toml when \
-present) is a need the device meets, never left out (on a no-questions job Watt refuses that); \
+present) is a need the device meets, never left out (Watt warns of one and lists it to the client); \
 every critical number sourced \
 (fetched into the project's assets/), never invented. Prefer the maker's own product page, \
 datasheet or manual over retailer listings. Fetch maker pages and datasheets with \

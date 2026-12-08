@@ -93,8 +93,8 @@ fact your notes state is the one the model uses; each estimated size of the clie
 a fit hangs on is sourced, or is the spread such things come in.
 5. Fix in the design what fails (never by weakening a test or a must). What you cannot fix in \
 this time stays failing in its must or goes to the client as a decision (as the job's rules \
-say), and is said in your final lines. On a no-questions job a thing the brief asks cannot be \
-declared or left out (Watt refuses it): fix it.
+say), and is said in your final lines. On a no-questions job fix a thing the brief asks rather \
+than declare or leave it out: Watt lists it to the client as not met (and will refuse it later).
 
 Write the result in DESIGN-NOTES.md under `## Final pass`, one line per thing asked: \
 `- <their words> | <how it could fail> | <the Watt check and its reading> | holds / fixed / \
