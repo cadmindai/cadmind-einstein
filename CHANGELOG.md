@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.44] - 2026-12-08
+
 ### Fixed
 
 - **A model provider's error is never the builder's summary.** The reference miner filtered only Claude Code's
