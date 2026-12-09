@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.45] - 2026-12-09
+
 ### Changed
 
 - **Every job now has 360 minutes**, from the accept, up from 240 (`JOB_DEADLINE_S`, `--job-deadline-min`), so a
