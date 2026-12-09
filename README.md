@@ -189,7 +189,7 @@ cadmind-einstein --state-dir ~/.local/share/cadmind-einstein \
   weights (`bt.SetWeights`, plain or commit-reveal as the subnet runs, within `weights_rate_limit`) and commit each
   report's SHA-256 (`set_commitment`).
 - `--max-inflight` caps jobs in flight (the hosted bench's capacity); `--sync-s` is the metagraph re-read interval;
-  `--accept-s` the acceptance window; `--job-deadline-min` every job's one deadline from its accept (240 by default); `--abuse-*` the disable policy (0 turns a rule off); `--copy-*` the copy
+  `--accept-s` the acceptance window; `--job-deadline-min` every job's one deadline from its accept (360 by default); `--abuse-*` the disable policy (0 turns a rule off); `--copy-*` the copy
   check (`--copy-containment` 0.7, `--copy-min-features` 8, `--copy-common-coldkeys` 3, `--copy-window` 500, and
   `--copy-corpus PATH`, repeatable: public example projects whose features never count as evidence);
   `--second-opinion-coldkeys` (2) and `--second-opinion-wait-s` (1800) the second-opinion rule; `--genesis`
@@ -220,11 +220,11 @@ cadmind-einstein --state-dir ~/.local/share/cadmind-einstein \
   launch rule weighted at the opening (frozen; still admitted and reachable), F the formula, `p` going from 0 to 1
   over N days. The report publishes `ramp` and `cadmind-recompute` follows it ([`DESIGN.md`](DESIGN.md) section 14,
   "The weight ramp").
-- `--gate-run-s` (1800) is the least budget of one validator guard run, and `--gate-run-max-s` (7200) the most: a
+- `--gate-run-s` (1800) is the least budget of one validator guard run, and `--gate-run-max-s` (10800) the most: a
   design whose miner's own guard run on the same digest (Watt's trace in the fork) took longer gets 1.5 times that
   time. A run past its budget is stopped and run once more with the most, when it had less; otherwise, or when Watt
   stopped it at its own wall-clock limit, the attempt fails at once ("the validator's own report run did not finish
-  within N s"); `--judge-max-retries` (20) and `--judge-give-up-s` (14400) bound the retries of a judgement
+  within N s"); `--judge-max-retries` (20) and `--judge-give-up-s` (21600) bound the retries of a judgement
   that fails on the validator's side, after which the job ends "didn't finish", not charged; `--cancel-cooloff-s`
   (45) is how long a miner whose job was cancelled gets no new job. `--mint-per-hour` and
   `--mint-per-coldkey-hour` are accepted and ignored (the validator makes no key), and `--mint-key-file` is the

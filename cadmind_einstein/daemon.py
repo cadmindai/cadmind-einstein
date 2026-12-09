@@ -209,7 +209,8 @@ def parser() -> argparse.ArgumentParser:
         "--job-deadline-min",
         type=float,
         default=JOB_DEADLINE_S / 60,
-        help="every job's deadline from its acceptance, in minutes (default 120)",
+        help="every job's deadline from its acceptance, in minutes"
+        f" (default {JOB_DEADLINE_S // 60})",
     )
     ap.add_argument("--hour-s", type=int, default=3600)
     ap.add_argument("--sync-s", type=float, default=300.0, help="metagraph re-read interval")

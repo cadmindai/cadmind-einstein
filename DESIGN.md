@@ -103,7 +103,7 @@ validator: freeze on submit, fork, read Watt's verdict (the gate), copy check, s
   from the brief (or, for a later round of a client's project, from the delivered project), granted to that miner's
   key. The miner cannot delete it.
 - **Accept, work, submit -- or reject.** The miner sees the job on `work`, must `accept` within 2 minutes, and
-  `submit {job, workspace, digest, summary?}` before the job's deadline: one deadline for every job, 240 minutes from the accept (there are no
+  `submit {job, workspace, digest, summary?}` before the job's deadline: one deadline for every job, 360 minutes from the accept (there are no
   effort levels; the builder may submit sooner). On
   submit -- or at the deadline -- the workspace is **frozen** (read-only for the miner) and its compute meter read.
   `summary`, optional, is the builder's own words on what still blocks delivery when it hands over a project that
@@ -376,7 +376,7 @@ scratch, throwing the first builder's work away; after two or four tries the job
 - **Admission.** Before any client job, an approved key holder passes an entry test: `POST /v1/miners/admission`
   creates a job assigned to it alone, at most once a day. It is a real small device built from a client-style
   brief (`--admission-brief-file`; a generic built-in brief otherwise), with the one job deadline
-  (240 minutes; `--admission-effort` is accepted and ignored). There is no client, so the job carries `no_questions`: the builder decides every
+  (360 minutes; `--admission-effort` is accepted and ignored). There is no client, so the job carries `no_questions`: the builder decides every
   open question. It passes only through the client jobs' gate -- deliverable on the validator's own guard run, no
   unproven must, no client decision left open -- and only when submitted before its deadline. Passing admits the
   miner; it is never scored. Only admitted miners get client jobs and weight.
@@ -720,7 +720,7 @@ serving them well.
   in 10, for everyone.
 - **Improvement lane:** delivered devices a judge scored low. Every other approved miner.
 - A miner's lane is read from its rating each time it is free. There is no step up or down.
-- A miner holds one job at a time, production or improvement, with the same 240-minute deadline. A production
+- A miner holds one job at a time, production or improvement, with the same 360-minute deadline. A production
   miner is never served an improvement job; to try another harness or model its operator registers a second
   hotkey, which starts at 0 in the improvement lane.
 - **The entry test is retired** once the lanes are open: `POST /v1/miners/admission` answers

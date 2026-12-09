@@ -9,7 +9,7 @@ A job's life:
 2. **assigned** -- the router chose one available miner (section 6) and the platform made a job
    workspace granted to that miner's key, from the brief (or the job's seed, for a later round of a
    client's project). The miner sees it on ``work`` and must ``accept`` within ``accept_s``.
-3. **working** -- accepted; every job has one deadline, 240 minutes (``JOB_DEADLINE_S``). The
+3. **working** -- accepted; every job has one deadline, 360 minutes (``JOB_DEADLINE_S``). The
    builder may submit sooner.
 4. **judging** -- the miner submitted (it is free for another job from then on), or its deadline
    passed: the workspace is frozen, the
@@ -161,7 +161,7 @@ SUSPENDED = "agent_suspended"
 NOT_LINKED = "miner_not_linked"
 """The platform's code for a hotkey linked to no account there, or that no live agent key names:
 the miner links it on the developer platform and creates an agent key naming it."""
-JOB_DEADLINE_S = 240 * 60
+JOB_DEADLINE_S = 360 * 60
 """the one deadline of every job, from its acceptance (the daemon's ``--job-deadline-min``);
 there are no effort levels. A builder may submit sooner"""
 ALIVE_S = 60.0
@@ -256,9 +256,9 @@ GATE_RUN_SCALE = 1.5
 """a design whose miner's own guard run took longer gets this many times that run's time
 (:func:`_miner_run_s`): the validator's run draws its own mutants, so it builds some the miner's
 did not, and its own queue and machine start are counted too"""
-GATE_RUN_MAX_S = 7200.0
+GATE_RUN_MAX_S = 10800.0
 """the most one validator guard run is given, however long the miner's own took: half the job's
-deadline, so a slow design holds one of the validator's run lanes for two hours at most, and the
+deadline, so a slow design holds one of the validator's run lanes for three hours at most, and the
 first run, the one longer run and the retries' back-off stay within ``JUDGE_GIVE_UP_S``"""
 GATE_TRACE = ".watt/trace.jsonl"
 """Watt's own record of the runs on a project (one line per command: its digest, its arguments,
@@ -268,7 +268,7 @@ GUARD_TIMEOUT = "guard_timeout"
 at the most it gives, or Watt's own wall-clock stop): the platform does not start such a round
 again by itself."""
 JUDGE_MAX_RETRIES = 20
-JUDGE_GIVE_UP_S = 4 * 3600.0
+JUDGE_GIVE_UP_S = 6 * 3600.0
 """a judgement retried on our side this many times, or for this long since its first retry, ends the
 job "didn't finish": not charged, nobody scored"""
 RETRY_FIRST_S = 15.0

@@ -333,7 +333,7 @@ class TestMinerFreeAtSubmit(unittest.TestCase):
     def test_a_late_attempt_still_holds_its_miner_until_the_verdict(self) -> None:
         desk = self.desk(max_inflight=2)
         _take(desk, self.p, "j1", A)
-        self.clock.t += 4 * 3600 + 60  # past the one 240-minute deadline
+        self.clock.t += 6 * 3600 + 60  # past the one 360-minute deadline
         desk.tick()
         self.assertEqual(desk.status("j1")["state"], "judging")
         self.assertEqual(desk.miners[A].job, "j1")

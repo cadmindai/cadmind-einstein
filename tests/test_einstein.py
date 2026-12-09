@@ -1519,11 +1519,11 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_every_job_has_one_120_minute_deadline() -> None:
+def test_every_job_has_one_360_minute_deadline() -> None:
     """No effort levels: one deadline for every job, whatever effort an older platform sends."""
     from cadmind_einstein import desk
 
-    assert desk.JOB_DEADLINE_S == 14400
+    assert desk.JOB_DEADLINE_S == 21600
     assert not hasattr(desk, "DEADLINE_S")
 
 

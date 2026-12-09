@@ -7,6 +7,15 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Every job now has 360 minutes**, from the accept, up from 240 (`JOB_DEADLINE_S`, `--job-deadline-min`), so a
+  large device has time for its builds, its guard and its report. The entry test and improvement jobs have the same
+  deadline. The limits derived from it move with it: the most one validator guard run is given
+  (`GATE_RUN_MAX_S`, `--gate-run-max-s`) stays half the deadline, 3 hours up from 2, and a judgement retried on the
+  validator's side is given up after 6 hours, up from 4 (`JUDGE_GIVE_UP_S`, `--judge-give-up-s`). The reference
+  miner reads its time from the job's deadline, so its builder, self-review and final pass follow without a change.
+
 ## [0.6.44] - 2026-12-08
 
 ### Fixed
