@@ -38,9 +38,18 @@ NOW = 400 * DAY
 START = NOW - 6 * DAY
 
 
-def block(musts: int, parts: int, bought: int, *, version: int = 1, s: int | None = None) -> dict:
+def block(
+    musts: int,
+    parts: int,
+    bought: int,
+    *,
+    version: int = 1,
+    s: int | None = None,
+    digest: str = "d1",
+) -> dict:
     total = musts + parts + bought if s is None else s
     return {
+        "digest": digest,
         "version": version,
         "musts": musts,
         "parts": parts,
@@ -80,16 +89,19 @@ class TestReader(unittest.TestCase):
         data = {"files": [], "guard": {"digest": "d1"}, "size": block(8, 3, 2)}
         got = run_counts(data, "d1")
         self.assertEqual(got, {"version": 1, "musts": 8, "parts": 3, "bought": 2, "S": 13})
-        # a files-only run (no guard of its own) states no digest: the gate checked the fork's
+        # a files-only run (no guard of its own) reads the same: the block names its digest
         self.assertEqual(run_counts({"size": block(8, 3, 2)}, "d1"), got)
 
     def test_anything_else_is_no_counts(self) -> None:
         def read(data: Any, digest: str = "d1") -> dict[str, int]:
             return run_counts(data, digest)
 
-        self.assertEqual(read({"size": {**block(8, 3, 2), "digest": "d2"}}), {})
-        self.assertEqual(read({"digest": "d2", "size": block(8, 3, 2)}), {})
-        self.assertEqual(read({"guard": {"digest": "d2"}, "size": block(8, 3, 2)}), {})
+        self.assertEqual(read({"size": block(8, 3, 2, digest="d2")}), {})  # another digest
+        unstamped = {k: v for k, v in block(8, 3, 2).items() if k != "digest"}
+        self.assertEqual(read({"size": unstamped}), {})  # no digest in the block
+        self.assertEqual(read({"size": {**block(8, 3, 2), "digest": ""}}), {})
+        # a digest beside the block is not the block's
+        self.assertEqual(read({"digest": "d1", "guard": {"digest": "d1"}, "size": unstamped}), {})
         self.assertEqual(read({"size": block(8, 3, 2)}, digest=""), {})
         self.assertEqual(read({"files": []}), {})  # an older Watt: no block
         self.assertEqual(read({"size": block(8, 3, 2, version=2)}), {})
@@ -279,6 +291,8 @@ class SizedPlatform(FakePlatform):
     built (``size``: 0 for an older Watt that answers none)."""
 
     size: Any = None
+    size_digest: str | None = None
+    """the digest the block names; None: the one the run built"""
 
     def digest(self, ws: str) -> str:
         """The design's digest, without ``.watt/`` and ``build/`` (a report may then name it)."""
@@ -290,7 +304,9 @@ class SizedPlatform(FakePlatform):
     def run(self, ws: str, command: str, args: Any = None, **kw: Any) -> dict[str, Any]:
         out = super().run(ws, command, args, **kw)
         if command == "report" and out.get("ok") and self.size is not None:
-            out = {**out, "data": {**(out.get("data") or {}), "size": self.size}}
+            said = self.digest(ws) if self.size_digest is None else self.size_digest
+            size = {**self.size, "digest": said}
+            out = {**out, "data": {**(out.get("data") or {}), "size": size}}
         return out
 
 
@@ -362,6 +378,16 @@ class TestDeskSize(unittest.TestCase):
         o = self.deliver("j1")
         self.assertEqual((o.size_counts, o.size, o.w), ({}, 1.0, 0.5))
         self.assertEqual(o.size_basis, {"rule": "none", "S": None})
+
+    def test_a_block_of_another_digest_is_size_1(self) -> None:
+        self.p.size_digest = "another"
+        o = self.deliver("j1")
+        self.assertEqual((o.size_counts, o.size), ({}, 1.0))
+
+    def test_a_block_naming_no_digest_is_size_1(self) -> None:
+        self.p.size_digest = ""
+        o = self.deliver("j1")
+        self.assertEqual((o.size_counts, o.size), ({}, 1.0))
 
     def test_an_invalid_block_in_the_run_is_size_1(self) -> None:
         self.p.size = block(9, 4, 3, s=60)

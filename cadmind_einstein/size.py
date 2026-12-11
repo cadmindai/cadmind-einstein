@@ -5,9 +5,9 @@ The gate (:meth:`.desk.Desk._gate`) runs ``watt report`` itself on its fork of t
 workspace -- with the mutation guard, or the delivery's files only when the miner's record is a
 full guard. From Watt's size reader (version 1) on, that run's JSON answer (``run["data"]``, as the
 platform returns it to the validator) carries a ``size`` block, the same as the one it writes in
-the report, for the digest the run built::
+the report, with the digest the run built (on every run, a files-only one too)::
 
-    "size": {"version": 1, "musts": 8, "parts": 3, "bought": 2, "S": 13,
+    "size": {"digest": "...", "version": 1, "musts": 8, "parts": 3, "bought": 2, "S": 13,
              "counted": {...}, "left_out": {...}}
 
 ``S`` = the must requirements + the made parts that serve one + the distinct bought items, not
@@ -16,10 +16,9 @@ validator never interprets a report itself: it reads the numbers and checks they
 
 :func:`run_counts` reads it from the run's answer only: never a file in the workspace or its export
 (``build/report.json`` there may be one the miner left), never the miner's ``submit``, never the
-platform's record. A digest the answer states (in the block, beside it, or the guard's) must be
-the one the gate passed; the gate itself checks the fork is still at that digest after the run.
-Anything else -- no block (an older Watt), a reader version this release does not know
-(:data:`.scoring.SIZE` ``watt_versions``), counts that do not add up, another digest -- answers
+platform's record. The block's ``digest`` must be the one the gate passed. Anything else -- no
+block (an older Watt), no digest in it or another one, a reader version this release does not know
+(:data:`.scoring.SIZE` ``watt_versions``), counts that do not add up -- answers
 {} and the delivery is size 1.
 """
 
@@ -62,18 +61,12 @@ def block_counts(block: Any, rule: Mapping[str, Any] = SIZE) -> dict[str, int]:
 def run_counts(data: Any, digest: str, rule: Mapping[str, Any] = SIZE) -> dict[str, int]:
     """The size counts of the validator's own gate run (:func:`block_counts` of ``data["size"]``,
     ``data`` being the run's JSON answer) for ``digest``, the digest the gate passed; {} when there
-    is no block, it does not read, or the answer states another digest."""
+    is no block, it does not read, or its ``digest`` is missing or another one."""
     if not isinstance(data, Mapping) or not digest:
         return {}
     block = data.get("size")
     if not isinstance(block, Mapping):
         return {}
-    guard = data.get("guard")
-    stated = [
-        x.get("digest")
-        for x in (block, data, guard if isinstance(guard, Mapping) else {})
-        if x.get("digest") is not None
-    ]
-    if any(str(d) != digest for d in stated):
+    if str(block.get("digest") or "") != digest:
         return {}
     return block_counts(block, rule)

@@ -266,11 +266,11 @@ weight points = outcome x size;  rating points = outcome
 - **Watt counts, the validator reads.** S is Watt's own `size` block (Watt's size reader, `size.version` 1, from
   Watt 0.23). The validator takes it from the JSON answer of its **own gate run** only: the gate runs `watt report`
   itself on its fork of the frozen workspace (section 4), and that run's data (`run["data"]["size"]`) carries the
-  block for the digest the run built; `cadmind_einstein.size` reads it there. A digest the answer states must be
-  the one the gate passed (the gate also checks the fork is still at it after the run). No file in the workspace
+  block with the digest the run built (`size.digest`, on every run); `cadmind_einstein.size` reads it there, and
+  that digest must be the one the gate passed. No file in the workspace
   or its export is read for it (a `build/report.json` there may be the miner's), nor the miner's submit, nor the
   platform's records. A block that is missing (an older Watt), of a reader version the release does not list
-  (`constants.size.watt_versions`), of another digest, or whose counts are not whole numbers adding up to S is no
+  (`constants.size.watt_versions`), without the gated digest, or whose counts are not whole numbers adding up to S is no
   size: 1.
 - **Calibration briefs** (a claim with a `calibration` set and id: the operator sends the same brief to several
   miners) are sized by the median S of every build of that brief the validator holds, so one padded build barely

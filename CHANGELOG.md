@@ -13,7 +13,7 @@ All notable changes to this project are listed here. The format follows
   size, `clamp((S / 8) ^ 0.8, 1, 4)`, where S is Watt's own count of the delivery (its report's `size` block, Watt
   0.23: the musts, the made parts serving one and the bought items, not fasteners or consumables, serving one).
   The validator reads S only from the JSON answer of its own gate run (`run["data"]["size"]` of its `watt report`
-  on its fork, for the digest the gate passed: `cadmind_einstein/size.py`), never from a file in the workspace
+  on its fork, whose `size.digest` must be the digest the gate passed: `cadmind_einstein/size.py`), never from a file in the workspace
   and never from the miner. A calibration brief's
   builds share the median S of every build of it the validator holds; a revision, and a delivery without a size
   block of a known reader version, are size 1. Rating points, the router's record and the average stay on the
