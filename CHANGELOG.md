@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.47] - 2026-12-11
+
 ### Added
 
 - **Points by size.** A delivered client job's weight points are its outcome (0.5, 1 or 0, as before) times its
