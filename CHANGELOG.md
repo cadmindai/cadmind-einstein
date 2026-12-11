@@ -22,6 +22,18 @@ All notable changes to this project are listed here. The format follows
   `cadmind-recompute` checks every size. The rule is off until its start is set: `--points-size-from <UTC
   time>|off` (saved; not given, the saved value is kept).
 
+### Changed
+
+- **A change request's reopened answers.** From Watt 0.23 the platform writes, next to each change request
+  `brief/change-<date>-<HHMMSS>.md`, a `brief/change-<date>-<HHMMSS>.toml` of the same stamp:
+  `reopens = ["<decision id>", ...]`, the answered decisions the client chose to reopen with it (possibly none). It
+  is a stated fact, not the client's words. The self-review bundle (`miner_bundle.client_words`) now lists only the
+  `.md` as the change's words and attaches the ids from its `.toml` to that change as `reopens`, so a reviewer sees
+  which earlier answers the client reopened; before, the `.toml` was listed as a change of its own. The gate's
+  answers check (`answers.check`) reads it too: an answer whose decision a later change (before the hand-over) lists
+  in `reopens` is replaced, with no quote needed, as Watt's own rule reads the same file. The `found_by` quote still
+  counts for projects without the file.
+
 ## [0.6.46] - 2026-12-11
 
 ### Added

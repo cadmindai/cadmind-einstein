@@ -12,6 +12,7 @@ from typing import Any
 
 from cadmind_einstein.agent_miner import PROMPT, questions_rule
 from cadmind_einstein.answers import (
+    answers_only,
     check,
     decisions_of,
     open_client,
@@ -209,6 +210,46 @@ class TestCheck(unittest.TestCase):
             + f'found_by = {{ ref = "{change}", reading = "{said}" }}\n'
         )
         self.assertIn("does not quote", why(alone))
+
+    def test_a_later_change_that_reopens_the_answer_replaces_it(self) -> None:
+        """From Watt 0.23 the platform writes, next to a change request, the client's answered
+        decisions it reopens (``change-<stamp>.toml``): a later change listing the decision replaces
+        its answer, with no quote needed; an earlier one, one after the hand-over, or one listing
+        another decision does not."""
+        change, toml = "brief/change-2026-10-15-115930.md", "brief/change-2026-10-15-115930.toml"
+        asked = "# The client's change request\n\nScrew it to the wall after all.\n"
+        other = ANSWERED.replace("client: tape (foam tape: holds less)", "client: something else")
+
+        def why(files: dict[str, str], **kw: Any) -> str:
+            return check(exported({PATH: ANSWER, "spec/decisions.toml": other, **files}), **kw)
+
+        self.assertEqual(why({change: asked, toml: 'reopens = ["mount"]\n'}), "")
+        self.assertEqual(
+            why({change: asked, toml: 'reopens = ["mount"]\n'}, before_ms=T0 * 1000), ""
+        )
+        self.assertIn("does not quote", why({change: asked, toml: "reopens = []\n"}))
+        self.assertIn("does not quote", why({change: asked, toml: 'reopens = ["rib"]\n'}))
+        self.assertIn("does not quote", why({change: asked, toml: "reopens = [nonsense\n"}))
+        self.assertIn("does not quote", why({change: asked}))
+        early = "brief/change-2026-10-15-115700"
+        self.assertIn(
+            "does not quote", why({early + ".md": asked, early + ".toml": 'reopens = ["mount"]'})
+        )
+        self.assertIn(
+            "does not quote",
+            why({change: asked, toml: 'reopens = ["mount"]'}, before_ms=(T0 - 60) * 1000),
+        )
+
+    def test_a_change_with_its_reopens_file_is_not_answers_only(self) -> None:
+        seed = project_zip({"brief/brief.md": "x"})
+        export = project_zip(
+            {
+                "brief/brief.md": "x",
+                "brief/change-2026-10-15-115930.md": "Longer please.",
+                "brief/change-2026-10-15-115930.toml": "reopens = []\n",
+            }
+        )
+        self.assertFalse(answers_only(seed, export))
 
     def test_only_the_latest_answer_to_a_decision_counts(self) -> None:
         later = "brief/answer-2026-10-15-mount-115900.md"
