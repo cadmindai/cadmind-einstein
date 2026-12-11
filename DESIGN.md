@@ -213,6 +213,11 @@ validator: freeze on submit, fork, read Watt's verdict (the gate), copy check, s
   ends; one another miner delivers stays a 0 (overturned when that miner is of another coldkey); one owner's
   hotkeys running the fleet out confirm nothing. The operator may void a job's rejections by hand
   (`POST /v1/operator/void {job, reason}`), saved with the outcome so restarts and recompute agree.
+- **An excluded job counts for nobody.** A job that ran on a release the operator withdrew for a fault comes as
+  the platform's `exclude` signal (`{job, kind: "exclude", release, reason}`): every outcome of it, of any kind and
+  any miner, recorded or still to come, is void (`excluded: release ...: reason`), published like any void. It
+  leaves the failure counts the way an operator's void does (rejected, overturned, copied, gate failures; a
+  delivery stays counted), and an attempt ending after it adds to none of them, so it brings no strike.
 - The operator may clear miners' failures that the network caused, not the miners
   (`POST /v1/operator/clear {hotkeys, reason, before_ms?, kinds?}`, `Desk.clear`): each named miner's
   client-lane gate failures, timeouts and rejections that ended before `before_ms` (now by default)

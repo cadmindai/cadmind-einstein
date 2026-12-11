@@ -27,7 +27,10 @@ What the einstein validator runs ([`../DESIGN.md`](../DESIGN.md) sections 5 and 
   out, handed back (rejected), a copy: **0**. A rejection whose job ends declined by miners of two coldkeys is
   void: it counts for nothing in records, weights or rejection counts (so does one the operator voids with
   `POST /v1/operator/void`, or a named job's gate failure the platform caused with `kind: "gate"`, and a gate failure, timeout or rejection the operator clears with
-  `POST /v1/operator/clear` as the network's fault, not the miner's). The platform's `trust` on a signal is ignored.
+  `POST /v1/operator/clear` as the network's fault, not the miner's). A job the platform excludes (`kind: "exclude"` signal: it
+  ran on a release the operator withdrew for a fault) counts for nobody: every outcome of it, recorded or still to
+  come, is void, published with the release and the reason, and it leaves the miners' failure counts (rejected,
+  overturned, copied, gate failures), so it brings no strike. The platform's `trust` on a signal is ignored.
 - Every outcome is one event worth **rating points** and **weight points** (`scoring.POINTS`, published in each
   report's `constants`); on a client job the two are the points above. **A change of points is dated when it
   happens**: it is derived from the outcome's facts and its dated signals (`scoring.changes_of`), never stored

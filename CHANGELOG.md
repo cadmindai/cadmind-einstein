@@ -7,6 +7,16 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The platform's `exclude` signal.** `POST /v1/signals {job, kind: "exclude", release, reason}` says the job ran on a
+  release withdrawn for a fault, so it counts for nobody: every outcome of it, of any kind and any miner, is made void
+  ("excluded: release R: reason") and published like any void in the receipts, the miners' verdicts and the hourly
+  report. The exclusion is remembered as long as an outcome is kept, so an outcome added later, or for a job not yet
+  known, is void from its start. The miners' failure counts lose the job as an operator's void takes them (rejected,
+  overturned, copied, gate failures; a delivery stays counted), and an attempt ending after it adds to none of them,
+  so it brings no strike. A second exclude changes nothing; the first reason stays.
+
 ## [0.6.45] - 2026-12-09
 
 ### Changed

@@ -765,10 +765,14 @@ class Ledger:
     _last_vector: dict[str, float] = field(default_factory=dict)
     current: dict[str, Any] = field(default_factory=dict)
     """the newest report's vector by hotkey, its rule and hour (the stats' shares)"""
+    excluded: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """job -> ``{"void": why, "at_ms"}``: the jobs the platform excluded (:meth:`exclude`); an
+    outcome of one added later is void from its start"""
 
     def __post_init__(self) -> None:
         if self.store is not None:
             self._lock = self.store.lock
+            self.excluded = dict(self.store.items("excluded"))
             for row in self.store.items("outcome").values():
                 o = outcome_of(row)
                 self.jobs[_key(o)] = o
@@ -800,6 +804,9 @@ class Ledger:
 
     def add(self, o: JobOutcome) -> float:
         with self._lock:
+            ex = self.excluded.get(o.job)
+            if ex is not None and not o.void:
+                o.void, o.void_ms = str(ex["void"]), int(o.ended_ms)
             self._mark_repeat(o)
             self.jobs[_key(o)] = o
             self._save(o)
@@ -890,6 +897,21 @@ class Ledger:
                     out.append(o)
             return out
 
+    def exclude(self, job: str, reason: str, *, at_ms: int = 0) -> list[JobOutcome]:
+        """The platform excluded ``job`` (run on a release withdrawn for a fault): every outcome of
+        it, of any kind, is made void (``reason``) as :meth:`void` does, and one added later is void
+        from its start (:meth:`add`), so the job counts for nobody. Remembered for as long as an
+        outcome is kept; excluding twice changes nothing (the first reason stays). Answers the
+        outcomes newly voided."""
+        when = int(at_ms) or int(time.time() * 1000)
+        with self._lock:
+            if job not in self.excluded:
+                self.excluded[job] = {"void": reason, "at_ms": when}
+                if self.store is not None:
+                    self.store.put("excluded", job, self.excluded[job])
+            kinds = {o.kind for o in self.jobs.values() if o.job == job}
+            return self.void(job, str(self.excluded[job]["void"]), kinds, at_ms=when)
+
     def void_failures(
         self,
         hotkey: str,
@@ -954,6 +976,11 @@ class Ledger:
             del self.jobs[key]
             if self.store is not None:
                 self.store.delete("outcome", key)
+        old = now_ms - OUTCOME_KEEP_H * HOUR_MS
+        for job in [j for j, x in self.excluded.items() if int(x["at_ms"]) < old]:
+            del self.excluded[job]
+            if self.store is not None:
+                self.store.delete("excluded", job)
 
     def snapshot(self, now_ms: int) -> tuple[list[JobOutcome], dict[str, float], dict[str, float]]:
         """(the jobs that ended in the window, each miner's weight, each miner's average), the

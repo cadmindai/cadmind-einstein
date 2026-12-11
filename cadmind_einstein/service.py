@@ -51,8 +51,10 @@ The platform and the operator (Bearer): ``GET /v1/capacity`` (active and free ad
 median job time: the platform's single queue computes positions and ETAs), ``POST /v1/cancel {job}``
 (a claimed job: not charged), ``POST /v1/signals {job, kind, stars?, quality?}`` (the client's
 download, stars, change request or refund; a ``trust`` is ignored; ``kind: forget`` when the client
-deleted the job: its calibration archive goes; on an improvement try, ``job`` its try id, also
-the answer to its offer: ``accepted``, ``try_again``, ``not_interested`` or ``withdrawn``),
+deleted the job: its calibration archive goes; ``kind: exclude`` with ``release`` and ``reason``
+when the job ran on a release withdrawn for a fault: every outcome of it is void; on an
+improvement try, ``job`` its try id, also the answer to its offer: ``accepted``, ``try_again``,
+``not_interested`` or ``withdrawn``),
 ``GET /v1/jobs/{job}`` (the whole job; a miner reads its own attempt with ``verdict`` above),
 ``GET /v1/scores``, ``POST /v1/weights/close`` (the hour's report now: dry runs), ``GET
 /v1/chain`` (our stake share, kappa, the weights path), ``GET /v1/stats/miners?hotkeys=a,b`` (the

@@ -653,3 +653,150 @@ class TestOperatorClear(_Rig):
         self.assertEqual(
             sorted(v["kind"] for v in out["miners"][0]["voided"]), ["gate", "reject", "timeout"]
         )
+
+
+class TestExcludeSignal(_Rig):
+    """The platform excludes a job that ran on a release the operator withdrew for a fault (the
+    ``exclude`` signal): every outcome of it, recorded or still to come, is void, published with the
+    release and the reason; the job counts for nobody."""
+
+    BODY = {"kind": "exclude", "release": "rel-7", "reason": "the checker passed broken parts"}  # noqa: RUF012
+    VOID = "excluded: release rel-7: the checker passed broken parts"
+
+    def seeded(self) -> int:
+        now = self.desk.now_ms()
+        self.ledger.add(_outcome("x1", B, now - 2 * HOUR_MS, "gate"))
+        self.ledger.add(_outcome("x1", A, now - HOUR_MS, "pass"))
+        self.ledger.add(_outcome("k1", A, now - HOUR_MS, "pass"))
+        return now
+
+    def void_of(self, job: str) -> dict[str, str]:
+        return {o.hotkey: o.void for o in self.ledger.outcomes if o.job == job}
+
+    def test_it_voids_every_recorded_outcome_and_the_standing_ignores_the_job(self) -> None:
+        now = self.seeded()
+        self.assertEqual(self.ledger.weights(now)[A], 1.0)
+        out = self.desk.signal("x1", self.BODY)
+        self.assertEqual(out, {"job": "x1", "excluded": True, "voided": 2})
+        self.assertEqual(self.void_of("x1"), {A: self.VOID, B: self.VOID})
+        self.assertEqual(self.void_of("k1"), {A: ""}, "another job untouched")
+        x1 = next(o for o in self.ledger.outcomes if o.job == "x1" and o.hotkey == A)
+        self.assertEqual((x1.s, x1.w, x1.parts["event"], x1.void_ms), (0.0, 0.0, "void", now))
+        self.assertEqual(self.ledger.weights(now)[A], 0.5, "only k1's delivery")
+        self.assertEqual(self.ledger.ratings(now), {A: 0.05}, "k1 alone; B has no rated job")
+        self.assertTrue(any('"event":"excluded"' in x for x in self.logs))
+
+    def test_twice_changes_nothing(self) -> None:
+        now = self.seeded()
+        self.desk.signal("x1", self.BODY)
+        self.clock.t += 60
+        again = self.desk.signal("x1", {**self.BODY, "release": "rel-8", "reason": "other"})
+        self.assertEqual(again["voided"], 0)
+        self.assertEqual(self.void_of("x1"), {A: self.VOID, B: self.VOID}, "the first reason stays")
+        self.assertEqual({o.void_ms for o in self.ledger.outcomes if o.job == "x1"}, {now})
+
+    def test_an_outcome_after_the_exclude_is_void_even_for_a_job_not_yet_known(self) -> None:
+        now = self.desk.now_ms()
+        self.assertEqual(self.desk.signal("later", self.BODY)["voided"], 0)
+        self.restart()  # remembered across a restart
+        self.ledger.add(_outcome("later", C, now + HOUR_MS, "pass"))
+        (o,) = [o for o in self.ledger.outcomes if o.job == "later"]
+        self.assertEqual((o.void, o.void_ms, o.s, o.w), (self.VOID, o.ended_ms, 0.0, 0.0))
+        self.assertNotIn(C, self.ledger.weights(now + 2 * HOUR_MS))
+        self.ledger.add(_outcome("other", C, now + HOUR_MS, "pass"))
+        self.assertEqual(self.void_of("other"), {C: ""})
+
+    def test_the_report_publishes_the_release_and_reason_and_recomputes(self) -> None:
+        self.seeded()
+        self.desk.signal("x1", self.BODY)
+        tmp = Path(self.tmp.name) / "reports"
+        tmp.mkdir()
+        ledger = Ledger(report_dir=tmp)
+        for o in self.ledger.outcomes:
+            ledger.add(
+                JobOutcome(**{k: v for k, v in o.__dict__.items() if k not in ("s", "w", "parts")})
+            )
+        rep = ledger.report(
+            self.desk.now_ms(),
+            {A: 1, B: 2},
+            owner_hotkey=C,
+            admitted=[A, B],
+            reachable=[A, B],
+            eligible=[A, B],
+        )
+        rows = [r for r in rep["jobs"] if r["job"] == "x1"]
+        self.assertEqual({r["void"] for r in rows}, {self.VOID})
+        self.assertEqual(recompute(rep)["differences"], [])
+
+    def test_a_bad_exclude_is_refused_and_the_other_kinds_are_unchanged(self) -> None:
+        self.seeded()
+        with self.assertRaises(DeskError) as e:
+            self.desk.signal("x1", {"kind": "exclude", "reason": "no release"})
+        self.assertEqual(e.exception.status, 400)
+        with self.assertRaises(DeskError) as e:
+            self.desk.signal("x1", {"kind": "nonsense"})
+        self.assertEqual(e.exception.status, 400)
+        self.assertEqual(self.void_of("x1"), {A: "", B: ""})
+        self.desk.signal("k1", {"kind": "stars", "stars": 5})
+        self.assertEqual(next(o.s for o in self.ledger.outcomes if o.job == "k1"), 1.0)
+        self.assertEqual(
+            self.desk.signal("k1", {"kind": "forget"}), {"job": "k1", "forgotten": True}
+        )
+
+    def gate_fail(self, job: str, hk: str) -> None:
+        w = self.take(job, hk)
+        self.desk.accept(hk, job)
+        self.p.work(w["workspace"], GOOD, deliverable=False)
+        self.desk.submit(hk, job, w["workspace"], "sha256:x")
+        self.assertTrue(self.desk.wait_idle())
+
+    def test_the_counts_lose_a_recorded_job_once_and_no_strike_follows(self) -> None:
+        self.desk.abuse = AbusePolicy(rejections_min=2, rejection_ratio=0.0, overturned=0)
+        self.gate_fail("g0", B)
+        self.reject("k0", A)
+        self.deliver("k0", C)  # A's rejection overturned
+        self.reject("k1", A)  # still open
+        now = self.desk.now_ms()
+        self.ledger.add(_outcome("c0", B, now, "copy"))
+        self.desk.copied[B] = 1
+        before = (self.desk.rejected[A], self.desk.overturned[A], self.desk.failed[B])
+        self.assertEqual(before, (2, 1, 1))
+        for _ in range(2):  # twice: lowered once
+            for job in ("k0", "k1", "g0", "c0"):
+                self.desk.signal(job, self.BODY)
+            self.assertEqual(
+                (self.desk.rejected[A], self.desk.overturned[A]),
+                (0, 0),
+            )
+            self.assertNotIn(B, self.desk.failed)
+            self.assertNotIn(B, self.desk.copied)
+            self.assertEqual(self.desk.delivered[C], 1, "a delivery stays, as an operator void")
+        self.assertEqual(self.desk.enforce(), [])
+        self.restart()
+        self.assertEqual((self.desk.rejected[A], self.desk.overturned[A]), (0, 0))
+
+    def test_an_attempt_after_the_exclude_adds_to_no_count(self) -> None:
+        self.desk.abuse = AbusePolicy(rejections_min=2, rejection_ratio=0.0, overturned=0)
+        for job in ("k0", "k1", "g0"):
+            self.desk.signal(job, self.BODY)  # before the validator knows the jobs
+        self.gate_fail("g0", B)
+        self.reject("k0", A)
+        self.deliver("k0", C)
+        self.reject("k1", A)
+        self.deliver("k1", C)
+        self.assertEqual(self.desk.rejected.get(A, 0), 0)
+        self.assertEqual(self.desk.overturned.get(A, 0), 0)
+        self.assertEqual(self.desk.failed.get(B, 0), 0)
+        self.assertEqual(self.desk.delivered[C], 2)
+        kinds = {o.kind for j in ("k0", "k1", "g0") for o in self.of(j)}
+        self.assertEqual(kinds, {"reject", "pass", "gate"})
+        self.assertTrue(all(o.void == self.VOID for j in ("k0", "k1", "g0") for o in self.of(j)))
+        self.desk._tally(self.desk.copied, B, "k0")  # the copy check's count, the same call
+        self.assertNotIn(B, self.desk.copied)
+        self.assertEqual(self.desk.enforce(), [])
+        # the same attempts on jobs not excluded: counted, and struck
+        self.reject("m0", A)
+        self.deliver("m0", C)
+        self.reject("m1", A)
+        self.assertEqual((self.desk.rejected[A], self.desk.overturned[A]), (2, 1))
+        self.assertEqual([x["hotkey"] for x in self.desk.enforce()], [A])

@@ -452,7 +452,7 @@ Every answer on these routes is signed by the validator's hotkey (`X-Einstein-Va
 |---|---|
 | `GET /v1/capacity` | active and free admitted miners, median job time (the platform's queue computes ETAs) |
 | `POST /v1/cancel {job}` | the client cancelled a claimed job: frozen, miner freed, nobody scored, not charged |
-| `POST /v1/signals {job, kind, stars?, quality?}` | the client's download, stars (1-5), change request, or a refund the platform granted (`quality`: true when for the delivery's quality); a `trust` is ignored |
+| `POST /v1/signals {job, kind, stars?, quality?}` | the client's download, stars (1-5), change request, or a refund the platform granted (`quality`: true when for the delivery's quality); a `trust` is ignored. `kind: exclude` with `{release, reason}`: the job ran on a release the operator withdrew for a fault, and counts for nobody (every outcome of it, recorded or later, is void with the release and the reason, and out of the miners' failure counts) |
 | `GET /v1/stats/miners?hotkeys=a,b` | the stats of up to 20 hotkeys, as `/v1/miners/stats` answers each (the platform's miner dashboard) |
 | `GET /v1/jobs/{job}` | a job's state and attempts |
 | `GET /v1/scores` | job points, weights, averages, miners (with their wait clock `free_ms`), rejection telemetry |

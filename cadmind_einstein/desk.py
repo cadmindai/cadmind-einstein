@@ -2559,11 +2559,19 @@ class Desk:
         self.log(f"job {job_id}: {noun}s voided by the operator ({hks}): {why}")
         return out
 
-    def _void_copies(self, job_id: str, reason: str) -> list[JobOutcome]:
+    def _tally(self, counts: dict[str, int], hotkey: str, job_id: str) -> None:
+        """Inside a mutation: one more in ``hotkey``'s failure count ``counts`` (rejected, copied,
+        failed), unless the platform excluded ``job_id`` (:meth:`exclude`): a job run on a release
+        withdrawn for a fault is the network's failure, never the miner's. (Overturned reads the
+        ledger's void rejections, :meth:`.scoring.Ledger.voided`, which an excluded job's are.)"""
+        if job_id not in self.ledger.excluded:
+            counts[hotkey] = counts.get(hotkey, 0) + 1
+
+    def _void_copies(self, job_id: str, reason: str, at_ms: int = 0) -> list[JobOutcome]:
         """Inside a mutation: void ``job_id``'s copy verdicts in the ledger and take each newly void
         one out of its miner's copy count; a count a strike already acted on (``abuse_seen``) is
         lowered with it, so no later count reads below zero."""
-        done = self.ledger.void(job_id, reason, ("copy",))
+        done = self.ledger.void(job_id, reason, ("copy",), at_ms=at_ms)
         for o in done:
             hk = o.hotkey
             left = max(0, self.copied.get(hk, 0) - 1)
@@ -2576,11 +2584,11 @@ class Desk:
                 seen["copies"] = left
         return done
 
-    def _void_gates(self, job_id: str, reason: str) -> list[JobOutcome]:
+    def _void_gates(self, job_id: str, reason: str, at_ms: int = 0) -> list[JobOutcome]:
         """Inside a mutation: void ``job_id``'s gate failures in the ledger and take each newly
         void client-lane one out of its miner's gate-failure count (``failed``, counted for client
         jobs only); never below zero."""
-        done = self.ledger.void(job_id, reason, ("gate",))
+        done = self.ledger.void(job_id, reason, ("gate",), at_ms=at_ms)
         for o in done:
             if o.lane != "production":
                 continue
@@ -2611,12 +2619,14 @@ class Desk:
             self._event("decline-confirmed", job.job, voided=len(done))
         return done
 
-    def _void(self, job_id: str, reason: str, cmap: Mapping[str, str]) -> list[JobOutcome]:
+    def _void(
+        self, job_id: str, reason: str, cmap: Mapping[str, str], at_ms: int = 0
+    ) -> list[JobOutcome]:
         """Inside a mutation: void ``job_id``'s rejections in the ledger and take each newly void
         one out of the rejection counts (and the overturned ones, when another owner's miner
         delivered the job). A count a strike already acted on (``abuse_seen``) is lowered with it,
         so no later count reads below zero."""
-        done = self.ledger.void(job_id, reason, ("reject",))
+        done = self.ledger.void(job_id, reason, ("reject",), at_ms=at_ms)
         job = self.jobs.get(job_id)
         deliverer = (
             str(job.result.get("hotkey") or "")
@@ -2962,7 +2972,7 @@ class Desk:
                 raise DeskError("no such assignment", 404)
             self._spawn(self._freeze_quietly, a.workspace)
             a.category, a.message = category, text
-            self.rejected[hotkey] = self.rejected.get(hotkey, 0) + 1
+            self._tally(self.rejected, hotkey, job_id)
             self._event("rejected", job_id, hotkey=hotkey, category=category)
             self._leased_ms = 0  # no builder now: the platform hears so on the next beat
             self._fail(job, a, f"rejected ({category})", kind="reject")
@@ -3496,14 +3506,20 @@ class Desk:
         are read as a delivered job's. Every signal is dated as it arrives: the change of
         points it makes is paid in the week it is dated, whatever the job's age. 404 for a job
         or a try this validator holds no passing outcome of; 400 for an offer's answer on a
-        client job."""
+        client job.
+
+        ``forget`` (the client deleted the job: :meth:`forget`) and ``exclude`` (the job ran on a
+        release withdrawn for a fault: :meth:`exclude`) are the platform's word on any job."""
         kind = str(body.get("kind") or "")
         if kind == "forget":
             return self.forget(job_id)
+        if kind == "exclude":
+            return self.exclude(job_id, body.get("release"), body.get("reason"))
         if kind not in (*CLIENT_SIGNALS, *OFFER_SIGNALS):
             raise DeskError(
                 "kind is download, stars, change or refund (a re-run is a new job with "
-                "rerun_of), or an offer's answer: accepted, try_again, not_interested, withdrawn"
+                "rerun_of), an offer's answer: accepted, try_again, not_interested, withdrawn, "
+                "or forget or exclude"
             )
         sig: dict[str, Any] = {"kind": kind, "at_ms": self.now_ms()}
         if kind == "download" and body.get("by") == "visitor":
@@ -3540,6 +3556,33 @@ class Desk:
         gone = self.archive.forget(job_id) if self.archive is not None else False
         self._event("forgotten", job_id, archive=bool(gone))
         return {"job": job_id, "forgotten": True}
+
+    def exclude(self, job_id: str, release: Any, reason: Any) -> dict[str, Any]:
+        """The platform excluded the job (the ``exclude`` signal): it was run on a release the
+        operator withdrew for a fault, so it counts for nobody. Every outcome of it, recorded or
+        still to come, is void (:meth:`.scoring.Ledger.exclude`), published with the release and
+        the reason like any void. A job this validator does not know yet is remembered the same
+        way; a second exclude changes nothing. The miners' failure counts lose it as an operator's
+        void takes them (:meth:`void`: rejections, overturned, copies, gate failures; deliveries
+        stay), and an attempt ending after it never adds to them (:meth:`_tally`), so it brings
+        no strike."""
+        job_id, rel = str(job_id or ""), _clean(release, 100)
+        if not job_id or not rel:
+            raise DeskError("an exclude names the job and the release")
+        why = _clean(reason, REASON_MAX)
+        void = f"excluded: release {rel}" + (f": {why}" if why else "")
+        now = self.now_ms()
+        with self._mut():
+            void = str(self.ledger.excluded.get(job_id, {}).get("void") or void)  # the first stays
+            done = [
+                *self._void(job_id, void, self._cmap(), now),
+                *self._void_copies(job_id, void, now),
+                *self._void_gates(job_id, void, now),
+                *self.ledger.exclude(job_id, void, at_ms=now),
+            ]
+        hks = sorted({o.hotkey for o in done})
+        self._event("excluded", job_id, release=rel, voided=len(done), hotkeys=hks)
+        return {"job": job_id, "excluded": True, "voided": len(done)}
 
     def versions(self, job: Job) -> dict[str, Any]:  # noqa: ARG002 -- one deadline for every job
         """What the validator knows of the versions a job was run and judged under, as
@@ -4952,7 +4995,7 @@ class Desk:
                 self.admission_failed[a.hotkey] = self.admission_failed.get(a.hotkey, 0) + 1
             return
         if kind == "gate":
-            self.failed[a.hotkey] = self.failed.get(a.hotkey, 0) + 1
+            self._tally(self.failed, a.hotkey, job.job)
         if kind not in UNCOUNTED:
             o = outcome or JobOutcome(
                 job=job.job,
@@ -5768,7 +5811,7 @@ class Desk:
                 self._remember_copy(self.copies.recent[-1])
                 outcome.copy_of = str(copy["job"]) if copy else ""
                 if copy:
-                    self.copied[a.hotkey] = self.copied.get(a.hotkey, 0) + 1
+                    self._tally(self.copied, a.hotkey, job.job)
             if job.kind == "admission" and verdict["deliverable"] and not on_time:
                 verdict = {
                     **verdict,
