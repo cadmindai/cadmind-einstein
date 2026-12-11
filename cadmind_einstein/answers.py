@@ -26,6 +26,9 @@ the project's own files (the export), trusting nothing the builder says:
   "brief/change-<date>-<HHMMSS>.md"``) with a ``reading`` quoting it. The quote is looked for in
   what the platform wrote there for the client, never in the lines it quotes from an earlier
   builder's summary.
+  Or, from Watt 0.23 on, the platform states it: the change's ``brief/change-<date>-<HHMMSS>.toml``
+  lists the answered decision's id in ``reopens``; the answer is then replaced, with no quote
+  needed (Watt's own rule reads the same file).
 - in a split project, a parent decision may be only a link to a part's decision (Watt's
   ``same_as = "subs.<key>.decision.<id>"``, ADR-014): the question, its status and its answer are
   the part's, in the part's tree vendored under ``subprojects/<key>/``. The check follows the link
@@ -57,6 +60,10 @@ ANSWER_NAME = re.compile(r"^answer-(\d{4}-\d{2}-\d{2})-(.+?)(?:-(\d{6}))?\.md$")
 """``answer-<date>-<decision>-<HHMMSS>.md`` (the stamp is optional in older files)."""
 CHANGE_NAME = re.compile(r"^change-(\d{4}-\d{2}-\d{2})-(\d{6})\.md$")
 """``change-<date>-<HHMMSS>.md``: a change the client asked for (UTC; when it arrived)."""
+CHANGE_REOPENS = re.compile(r"^change-(\d{4}-\d{2}-\d{2})-(\d{6})\.toml$")
+"""``change-<date>-<HHMMSS>.toml``: written by the platform next to the change's ``.md`` (same
+stamp), ``reopens = ["<decision id>", ...]``: the answered decisions the client chose to reopen
+with that change. Not the client's words; a stated fact the platform checked."""
 MIN_READING = 24
 """A ``found_by.reading`` shorter than this (characters, spaces folded) quotes no change request:
 a few common words are in every file."""
@@ -323,6 +330,31 @@ def replaced(
     return False
 
 
+def reopens_of(text: str) -> list[str]:
+    """The decision ids a change's ``.toml`` lists in ``reopens``; [] when it cannot be read."""
+    try:
+        ids = tomllib.loads(text).get("reopens")
+    except (tomllib.TOMLDecodeError, ValueError):
+        return []
+    return [str(i) for i in ids if isinstance(i, str)] if isinstance(ids, list) else []
+
+
+def reopened(
+    answer: AnswerFile, reopens: Mapping[str, Collection[str]], *, before_ms: int = 0
+) -> bool:
+    """Whether a change request that arrived after ``answer`` (and before the hand-over,
+    ``before_ms``) reopened its decision: the change's ``.toml`` (``reopens``, path -> ids) lists
+    the answered decision's id."""
+    for path, ids in reopens.items():
+        named = CHANGE_REOPENS.match(path.removeprefix("brief/"))
+        if named is None or answer.decision not in ids:
+            continue
+        at = _stamp_ms(named.group(1), named.group(2))
+        if at and at > answer.at_ms and not (before_ms and at > before_ms):
+            return True
+    return False
+
+
 def unrecorded(
     answers: Iterable[AnswerFile],
     decisions: Mapping[str, Mapping[str, Any]],
@@ -330,12 +362,15 @@ def unrecorded(
     before_ms: int = 0,
     specs: Mapping[str, str] | None = None,
     changes: Mapping[str, str] | None = None,
+    reopens: Mapping[str, Collection[str]] | None = None,
 ) -> list[str]:
     """What is wrong with how the project records its client's answers, one line each; [] when every
     answer that arrived before ``before_ms`` (0: every one) is recorded. ``specs`` (path -> text,
     as :func:`project_files` reads them) are where a ``same_as`` link finds its part's decision.
     ``changes`` (path -> text) are the client's change requests under ``brief/``: one that arrived
-    after an answer replaces it (:func:`replaced`)."""
+    after an answer replaces it (:func:`replaced`). ``reopens`` (a change's ``.toml`` path -> the
+    decision ids it lists): a later change that lists the answered decision replaces the answer
+    too (:func:`reopened`)."""
     latest: dict[str, AnswerFile] = {}
     for a in answers:
         if before_ms and a.at_ms > before_ms:
@@ -376,7 +411,9 @@ def unrecorded(
             and quotes(_from_of(s.decision), a)
         ]
         if not recorded:
-            if replaced(stated[1:], a, changes or {}, before_ms=before_ms):
+            if replaced(stated[1:], a, changes or {}, before_ms=before_ms) or reopened(
+                a, reopens or {}, before_ms=before_ms
+            ):
                 continue  # the client changed their mind: the later request is what is built
             problems.append(
                 f"decision {chain[-1].where} does not quote the client's answer {a.path}: its"
@@ -398,10 +435,10 @@ def unrecorded(
 
 def project_files(export: bytes) -> tuple[dict[str, str], dict[str, str]]:
     """``(brief answer and change files, spec files)`` of a project export (a zip): path in the
-    project -> text. The spec files are the project's ``spec/*.toml`` and those of its vendored
-    parts (``subprojects/<key>/spec/*.toml``, nested parts too, :data:`MAX_DEPTH`). The export's
-    entries may sit under one top directory (the workspace's name); either way paths are the
-    project's own."""
+    project -> text; a change is its ``.md`` and its ``.toml``. The spec files are the project's
+    ``spec/*.toml`` and those of its vendored parts (``subprojects/<key>/spec/*.toml``, nested
+    parts too, :data:`MAX_DEPTH`). The export's entries may sit under one top directory (the
+    workspace's name); either way paths are the project's own."""
     briefs: dict[str, str] = {}
     specs: dict[str, str] = {}
     budget = MAX_SPECS_BYTES
@@ -425,7 +462,11 @@ def project_files(export: bytes) -> tuple[dict[str, str], dict[str, str]]:
             if (
                 top_level
                 and rel.startswith("brief/")
-                and (ANSWER_NAME.match(rel[6:]) or CHANGE_NAME.match(rel[6:]))
+                and (
+                    ANSWER_NAME.match(rel[6:])
+                    or CHANGE_NAME.match(rel[6:])
+                    or CHANGE_REOPENS.match(rel[6:])
+                )
             ):
                 if info.file_size <= MAX_ANSWER_BYTES:
                     briefs[rel] = z.read(info).decode("utf-8", errors="replace")
@@ -511,7 +552,14 @@ def check(
     decisions = decisions_of(specs)
     answers = [a for a in (parse_answer(p, t) for p, t in briefs.items()) if a is not None]
     changes = {p: t for p, t in briefs.items() if CHANGE_NAME.match(p.removeprefix("brief/"))}
-    problems = unrecorded(answers, decisions, before_ms=before_ms, specs=specs, changes=changes)
+    reopens = {
+        p: reopens_of(t)
+        for p, t in briefs.items()
+        if CHANGE_REOPENS.match(p.removeprefix("brief/"))
+    }
+    problems = unrecorded(
+        answers, decisions, before_ms=before_ms, specs=specs, changes=changes, reopens=reopens
+    )
     said: list[str] = []
     if problems:
         more = f" (and {len(problems) - SAID} more)" if len(problems) > SAID else ""

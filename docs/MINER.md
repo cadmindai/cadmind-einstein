@@ -357,7 +357,9 @@ assumption you build on, why, and what it affects -- and may answer while you wo
   `answer = { from = "client: <their words, quoted from the file> (cadmind.ai, <date>)" }`; change what hangs on it
   and re-run what `watt impact` names for that decision. Keep the decision's `assumption` line: an answer that picks
   the assumption you built on keeps your recorded guard (Watt's digest does not change). Do what a change request
-  asks.
+  asks. A change request may reopen answers the client gave: the platform writes
+  `brief/change-<date>-<HHMMSS>.toml` (`reopens = ["<decision id>", ...]`) next to it, and an answer it lists is
+  replaced by the change, not owed a quote.
 - **Check once more before you submit.** The gate refuses a delivery that leaves an answer that arrived before your
   submit unrecorded (section 5). An answer that arrives after your submit never counts against you.
 - `wait_for_answer` waits briefly for an answer (at most 100 s a call, a few minutes per job in all); use it only

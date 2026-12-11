@@ -139,7 +139,9 @@ validator: freeze on submit, fork, read Watt's verdict (the gate), copy check, s
   counts against the miner (it starts the client's next round). A client may change their mind: when a change
   request arrived after an answer and replaces it, the answer is recorded by the decision that supersedes the
   answered one, settled, with `found_by = { ref = "brief/change-<date>-<HHMMSS>.md", reading = "<a quote of that
-  file>" }` (the quote is not looked for in the lines the platform quotes there from an earlier builder's summary).
+  file>" }` (the quote is not looked for in the lines the platform quotes there from an earlier builder's summary),
+  or, from Watt 0.23, when the platform's `brief/change-<date>-<HHMMSS>.toml` next to that change lists the answered
+  decision's id in `reopens` (the client's stated choice; no quote needed).
   The reference miner runs this same check on its own export before it submits, and runs its builder again with the
   reason (twice at most, while 5 minutes are left before the submit's reserve), so a decision recorded wrongly costs
   minutes instead of the round. A job whose client asked not to be asked questions

@@ -9,7 +9,8 @@ under self-review is not delivered yet. So the miner draws its own, from the wor
 
 **What is the same.** The judge (:func:`.judge.judge`, the validators' version) reads it exactly as
 it reads a validator's bundle (:func:`.judge.inputs_from_bundle`): the client's words verbatim
-(``brief/brief.md``, ``brief/answer-*``, ``brief/change-*``, ``brief/making.*``) and the client's
+(``brief/brief.md``, ``brief/answer-*``, ``brief/change-*.md`` with the answers each change
+reopened, ``brief/making.*``) and the client's
 photos (``brief/photo-*``); the same picture names and kinds the judge's prompt describes --
 ``view-*`` (eight outside views of the device: the six axes and two three-quarter views, printed
 parts blue, bought parts orange, any other part green), ``world-*`` (the same views with the
@@ -478,16 +479,40 @@ def _toml(raw: bytes | None) -> dict[str, Any]:
         return {}
 
 
+def reopens_of(raw: bytes | None) -> list[str]:
+    """The decision ids a change request's ``brief/change-<date>-<HHMMSS>.toml`` says the client
+    reopened (``reopens = ["<decision id>", ...]``, written by the platform next to the change's
+    ``.md``); [] when there is none, it cannot be read, or it lists none."""
+    ids = _toml(raw).get("reopens")
+    if not isinstance(ids, list):
+        return []
+    return list(dict.fromkeys(_cap(i, 80) for i in ids if isinstance(i, str) and i.strip()))[
+        :MAX_ITEMS
+    ]
+
+
 def client_words(names: Sequence[str], read: Callable[[str], bytes | None]) -> dict[str, Any]:
     """The client's own words, verbatim: the brief, the answers, the change requests and the
-    stated making method."""
+    stated making method. A change request's words are its ``brief/change-*.md``; the ``.toml``
+    of the same stamp is not words but the answers the client reopened with it, attached to that
+    change as ``reopens`` (decision ids, [] when none)."""
     out: dict[str, Any] = {"format": CLIENT_FORMAT, "brief": _text(read("brief/brief.md"))}
-    for key, prefix in (("answers", "brief/answer-"), ("changes", "brief/change-")):
-        out[key] = [
-            {"name": n.removeprefix("brief/"), "text": _text(read(n))}
-            for n in sorted(names)
-            if n.startswith(prefix)
-        ][:MAX_ITEMS]
+    listed = sorted(names)
+    present = set(listed)
+    out["answers"] = [
+        {"name": n.removeprefix("brief/"), "text": _text(read(n))}
+        for n in listed
+        if n.startswith("brief/answer-")
+    ][:MAX_ITEMS]
+    out["changes"] = [
+        {
+            "name": n.removeprefix("brief/"),
+            "text": _text(read(n)),
+            "reopens": reopens_of(read(n[:-3] + ".toml")) if n[:-3] + ".toml" in present else [],
+        }
+        for n in listed
+        if n.startswith("brief/change-") and n.endswith(".md")
+    ][:MAX_ITEMS]
     out["making"] = _text(read("brief/making.md"))
     out["making_toml"] = _text(read("brief/making.toml"))
     return out

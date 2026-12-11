@@ -484,6 +484,9 @@ class TestBundle(unittest.TestCase):
             z.writestr("ws1/spec/world.toml", '[world.desk]\nkind = "component"\n')
             z.writestr("ws1/brief/brief.md", "A clip for a rail.")
             z.writestr("ws1/brief/answer-1.md", "It is 20 mm wide.")
+            z.writestr("ws1/brief/change-2026-10-15-115930.md", "Make it 25 mm wide.")
+            z.writestr("ws1/brief/change-2026-10-15-115930.toml", 'reopens = ["w", "w", 3]\n')
+            z.writestr("ws1/brief/change-2026-10-16-090000.md", "And a rounder edge.")
             z.writestr("ws1/brief/photo-1.jpg", b"\xff\xd8\xff photo")
         return buf.getvalue()
 
@@ -501,6 +504,22 @@ class TestBundle(unittest.TestCase):
         self.assertEqual(kinds["world-iso.png"], "world")
         self.assertEqual(b.client["brief"], "A clip for a rail.")
         self.assertEqual(b.client["answers"][0]["text"], "It is 20 mm wide.")
+        # a change's words are its .md; its .toml is the answers it reopened, attached to it
+        self.assertEqual(
+            b.client["changes"],
+            [
+                {
+                    "name": "change-2026-10-15-115930.md",
+                    "text": "Make it 25 mm wide.",
+                    "reopens": ["w"],
+                },
+                {
+                    "name": "change-2026-10-16-090000.md",
+                    "text": "And a rounder edge.",
+                    "reopens": [],
+                },
+            ],
+        )
         self.assertEqual(list(b.photos), ["photo-1.jpg"])
         self.assertEqual(b.facts["parts"]["size_mm"], [40.0, 20.0, 10.0])
         self.assertEqual(b.facts["requirements"][0]["statement"], "it fits the rail")
