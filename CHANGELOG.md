@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.46] - 2026-12-11
+
 ### Added
 
 - **The platform's `exclude` signal.** `POST /v1/signals {job, kind: "exclude", release, reason}` says the job ran on a
