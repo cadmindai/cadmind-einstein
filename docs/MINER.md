@@ -610,6 +610,27 @@ count the same.
 
 Not delivered, failed the gate, timed out, handed back (rejected), a copy: **0**, at once.
 
+**Bigger devices pay more** (once the validator turns the size rule on: the hourly report's
+`constants.size.from_ms`; off until then). A delivered client job's **weight points** are the points above times
+its **size**:
+
+```
+S    = the must requirements
+     + the made parts that serve at least one must
+     + the distinct bought items (not fasteners or consumables) that serve at least one must
+size = clamp((S / 8) ^ 0.8, 1, 4)
+```
+
+Watt counts S itself (the report's `size` block, from Watt 0.23), and the validator reads it from **its own gate
+run** of your delivery, never from your report or your submit. A device with S up to 8 is size 1; the cap, 4, needs
+S of about 46. A revision (a round that changes a delivered version) is size 1, and so is a delivery whose Watt
+writes no size block. Some briefs are sent to several miners; each build of such a brief gets the size of the
+median S of all its builds the validator holds, so padding one build barely moves it, and a job's size may still
+change as later builds arrive. Size never changes your **rating** points, nor the record the router ranks by: they
+stay on the client's outcome, so routing ranks quality, not size. A 1-2 star rating or a quality refund is 0 at
+any size. Your receipt and the hourly report show each job's `size`, Watt's counts (`size_counts`) and the S it was
+set from (`size_basis`).
+
 **A right decline counts for nothing.** When a job you rejected ends **declined** -- every attempt that judged it
 a rejection, from miners of at least two coldkeys -- your rejection is made **void**: it leaves your record, your
 weight, your average and the rejection counts (telemetry and the disable rule), as if you had never been assigned
@@ -622,7 +643,7 @@ void outcome still shows in your receipt and the hourly report, with `void` sayi
 Signals that arrive later change the job's points when they arrive, for as long as the validator holds the job (180
 days from its end). **Each change is dated when it happens** and is paid in the week it is dated: a download three
 weeks after your delivery adds 0.5 to that week's weight ([Weights](#weights)). Your stats and receipt show, per
-job, its points now -- `s` (rating points) and `w` (weight points), the same number on a client job -- and what
+job, its points now -- `s` (rating points) and `w` (weight points: `s` times the job's size on a client delivery) -- and what
 decided them (`parts`: the `event`, and `{"signal": "none" | "download" | "stars" | "refund"}` on a delivery,
 `{"failed": kind}` on any other attempt).
 
@@ -716,8 +737,8 @@ job does not make a rating. At or above the threshold, **0.4** (8 successful job
 production lane; below it, the improvement lane. **With the lanes closed, as today, the rating is computed,
 published and shown, and decides nothing** ([Open lanes](#open-lanes-not-open-yet)).
 
-On a client job the rating points and the weight points are the same number. They differ only on an improvement
-job, which does not exist while the lanes are closed.
+On a client job the weight points are the rating points times the job's size (1 until the size rule is on). They
+also differ on an improvement job, which does not exist while the lanes are closed.
 
 A remix (a project started from a copy of a public project) is scored like any job, for the miner that built it; the
 original's miners get nothing from it.
@@ -978,6 +999,7 @@ already see are your `lane` and `rating` on `work` and in your stats.
 ### What each event is worth
 
 Two numbers per event: **rating points** (your standing, which decides your lane) and **weight points** (your pay).
+On a delivered client job the weight points below are times its size (1 to 4, [above](#6-how-a-job-scores)).
 
 | Event | Rating | Weight |
 |---|---|---|

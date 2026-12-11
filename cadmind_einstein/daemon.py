@@ -50,7 +50,9 @@ judge: no judge, no filter), the entry test is retired, and the launch rule is t
 ``cadmind-einstein-operator weight-ramp`` at runtime): the first opening under the launch rule
 starts the weight ramp, the vector moving linearly from equal weights among the launch cohort (the
 hotkeys the launch rule weighted then, frozen) to the formula over N days; 0 applies the formula
-at once.
+at once. ``--points-size-from WHEN|off`` (saved and kept the same way; off when none): the size
+rule's start (DESIGN.md section 5) -- a client delivery ending from then on earns its outcome
+times its size, from Watt's counts on the validator's own gate run.
 
 Onboarding (``--key-approval``, default ``manual``): a registered hotkey's agent key request is
 recorded as pending until the operator approves it (``--pending-message-file``: what the miner reads
@@ -89,6 +91,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -274,6 +277,16 @@ def parser() -> argparse.ArgumentParser:
         " moves linearly from equal weights among the launch cohort to the formula over this"
         " many days (0: the formula at once). Sets and saves it; not given, the saved value is"
         " kept (14 when none)",
+    )
+    ap.add_argument(
+        "--points-size-from",
+        default=None,
+        metavar="WHEN",
+        help="the size rule's start (DESIGN.md section 5): a client delivery that ends at or"
+        " after it earns its outcome times its size, from Watt's counts on the validator's own"
+        " gate run; an earlier one, its outcome. A UTC time (2026-12-20T00:00Z), milliseconds"
+        " since the epoch, or 'off'. Sets and saves it; not given, the saved value is kept (off"
+        " when none). Turn it on once every Watt release the gate runs writes the size block",
     )
     ap.add_argument(
         "--pending-message-file",
@@ -468,6 +481,36 @@ def apply_ramp_flag(desk: Desk, days: float | None) -> str:
     return "saved" if desk.ramp_saved else "default"
 
 
+def size_from_ms(said: str) -> int:
+    """``--points-size-from``: 'off' (0), milliseconds since the epoch, or an ISO 8601 time (UTC
+    unless it names its offset). ValueError for anything else."""
+    text = said.strip()
+    if text.lower() == "off":
+        return 0
+    if text.isdigit():
+        return int(text)
+    when = datetime.fromisoformat(text.replace("Z", "+00:00").replace("z", "+00:00"))
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return int(when.timestamp() * 1000)
+
+
+def apply_size_flag(ledger: Ledger, flag: str | None) -> str:
+    """The size rule's start at startup: ``--points-size-from WHEN|off`` sets and saves it (every
+    outcome held is sized again by it); without the flag the saved value is kept (off when none
+    was ever saved). Answers its source."""
+    if flag is None:
+        return "saved" if ledger.size_from_ms else "default"
+    try:
+        start = size_from_ms(flag)
+    except ValueError as e:
+        raise SystemExit(f"cadmind-einstein: --points-size-from: {e}") from None
+    if start != ledger.size_from_ms:
+        moved = ledger.set_size_from(start)
+        _log(f"points by size: start {start or 'off'} (by the flag at startup; {moved} resized)")
+    return "flag"
+
+
 def apply_lanes_flag(desk: Desk, flag: str | None) -> str:
     """The lanes switch at startup: ``--lanes-open on|off`` sets and saves it; without the flag
     the saved value is kept (closed when none was ever saved). Opening the lanes turns the launch
@@ -636,6 +679,7 @@ def main(argv: list[str] | None = None) -> int:
         **extra,
     )
     ramp_source = apply_ramp_flag(desk, a.weight_ramp_days)
+    size_source = apply_size_flag(ledger, a.points_size_from)
     lanes_source = apply_lanes_flag(desk, a.lanes_open)
     launch_flag = a.launch_equal
     if launch_flag == "on" and desk.lanes_open:
@@ -656,6 +700,12 @@ def main(argv: list[str] | None = None) -> int:
             else f", started at {desk.ramp_from_ms} ms, p {desk.weight_ramp()['p']:.3f}"
             + (" (ended)" if desk.ramp_ended_ms is not None else "")
         )
+        + (
+            f"; points by size from {ledger.size_from_ms} ms"
+            if ledger.size_from_ms
+            else "; points by size off"
+        )
+        + f" (source: {size_source})"
         + f"; burn when no miner: {'ON' if a.burn_when_empty else 'off'}"
         + (
             "; HOLD: burning every hour, no client job given out (entry tests go on)"

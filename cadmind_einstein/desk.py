@@ -153,6 +153,7 @@ from .scoring import (
     record_of,
 )
 from .similarity import CopyCheck, CopyPolicy, Entry, fingerprint
+from .size import counts_of as size_counts_of
 from .store import Store
 from .style import check as style_check
 
@@ -861,6 +862,24 @@ def _lineage_of(value: Any) -> list[str]:
         if isinstance(job, str) and job and len(job) <= 80 and job not in out:
             out.append(job)
     return out
+
+
+def is_revision(job: Job) -> bool:
+    """Whether a client round changes a delivered version (its size is 1, DESIGN.md section 5):
+    a continuation whose base is a delivered version, or any other round from a seed -- a later
+    round of a delivered project, a style round, a re-run of one. A first round, its re-run (from
+    the brief) and a continuation of an unfinished first round (its base: the brief) are not."""
+    if job.continuation:
+        return bool(job.continuation.get("base"))
+    return bool(job.seed)
+
+
+def calibration_brief(tag: Mapping[str, Any]) -> str:
+    """A calibration brief's key, ``<set>/<id>`` from the claim's ``calibration`` tag (the
+    operator's, never a miner's or a client's); '' when the tag does not name both. Every build
+    of one brief shares its median size."""
+    got = [str(tag.get(k) or "").strip() for k in ("set", "id")] if tag else []
+    return "/".join(got)[:200] if len(got) == 2 and all(got) else ""
 
 
 CALIBRATION_MAX = 2000
@@ -5774,6 +5793,12 @@ class Desk:
                     "error": f"the delivered project could not be read ({type(e).__name__})",
                 }
                 outcome.deliverable, outcome.stage = False, "export"
+        if verdict["deliverable"] and job.kind == "client":
+            # the size facts (DESIGN.md section 5): Watt's counts from the validator's OWN gate
+            # run (its fork's report, in the export it just made), never the miner's word
+            outcome.size_counts = size_counts_of(export, str(verdict["digest"]))
+            outcome.revision = is_revision(job)
+            outcome.brief = calibration_brief(job.calibration)
         cmap = self._cmap()
         cold = self.coldkey(a.hotkey, cmap)
         with self._mut():

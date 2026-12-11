@@ -7,6 +7,20 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Points by size.** A delivered client job's weight points are its outcome (0.5, 1 or 0, as before) times its
+  size, `clamp((S / 8) ^ 0.8, 1, 4)`, where S is Watt's own count of the delivery (its report's `size` block, Watt
+  0.23: the musts, the made parts serving one and the bought items, not fasteners or consumables, serving one).
+  The validator reads S from the report of its own gate run on its fork (the export it makes after its `watt
+  report`, at the digest the gate passed: `cadmind_einstein/size.py`), never from the miner. A calibration brief's
+  builds share the median S of every build of it the validator holds; a revision, and a delivery without a size
+  block of a known reader version, are size 1. Rating points, the router's record and the average stay on the
+  outcome. `JobOutcome` gains `size`, `size_counts`, `size_basis`, `revision` (and `brief`, kept in the store,
+  never published); each report carries them, `constants.size` carries the numbers and the rule's start, and
+  `cadmind-recompute` checks every size. The rule is off until its start is set: `--points-size-from <UTC
+  time>|off` (saved; not given, the saved value is kept).
+
 ## [0.6.46] - 2026-12-11
 
 ### Added

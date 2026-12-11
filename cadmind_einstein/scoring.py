@@ -8,6 +8,17 @@ scores:
 - **1** when it was downloaded (in the app or by API) or the client rated it 3, 4 or 5 stars;
 - **0** when the client rated it 1 or 2 stars, or a refund was granted for its quality.
 
+**Its weight points are those points times its size** (:func:`size_of`, once the size rule is on:
+:attr:`Ledger.size_from_ms`): ``size = clamp((S / 8) ^ 0.8, 1, 4)``, where ``S`` is what Watt
+counted in the delivery (its ``size`` block: the must requirements, the made parts that serve one
+and the bought items, not fasteners or consumables, that serve one), read from the report of the
+validator's OWN gate run on its fork (:mod:`.size`), never from the miner's or the platform's. A
+calibration brief (one the operator sends again and again, the claim's ``calibration`` set and id)
+is sized by the median ``S`` of every build of it the ledger holds, so a job's size may change as
+later builds arrive. A revision (a round that changes a delivered version) and a delivery without
+a size block Watt's reader version is known for are size 1. The rating points, the router's
+record and the average stay on the client's outcome alone: routing ranks quality, not size.
+
 **A verdict outranks a download.** The client's latest rating or quality refund decides, whenever
 there is one: a 1-star rating then a later 5-star one is 1; a 1-star rating then any download is
 still 0. A download counts only while the client has given no verdict, so nobody's download can
@@ -118,6 +129,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import statistics
 import sys
 import threading
 import time
@@ -159,6 +171,21 @@ POINTS: dict[str, tuple[float, float]] = {
     "improvement_repeat_miss": (0.0, 0.25),
     "void": (0.0, 0.0),
 }
+SIZE: dict[str, Any] = {
+    "ref": 8.0,
+    "exponent": 0.8,
+    "min": 1.0,
+    "max": 4.0,
+    "watt_versions": [1],
+}
+"""The size rule's numbers (:func:`size_of`), published in every report's ``constants.size``:
+``size = clamp((S / ref) ^ exponent, min, max)``; ``watt_versions``: the versions of Watt's size
+reader (its report's ``size.version``) whose counts are read -- any other is size 1."""
+SIZE_RULES = ("own", "brief", "revision", "none")
+"""how a delivery's size was set (:attr:`JobOutcome.size_basis`): its own ``S``; the median ``S``
+of its calibration brief's builds; a revision (1); no size counts (1). A report publishes the
+first two alike, as ``measured`` with the S used (:func:`public_row`)."""
+
 HONEST_MISSES = ("not_better", "gate", "timeout")
 """the kinds of a failed improvement try left out of the rating (:func:`rated`): not judged a level
 higher, failed the Watt gate, timed out. Not ``copy`` nor ``refused`` (the copy check, the platform
@@ -207,6 +234,26 @@ class JobOutcome:
     levels: dict[str, Any] = field(default_factory=dict)
     """improvement: ``{"base": int, "result": int, "judge": str}`` -- the judge's level of the
     delivered version and of the result, and the judge that gave them"""
+    size: float = 1.0
+    """a client delivery's size (:func:`size_of`, 1 to 4): its weight points are its outcome's
+    times this. 1 on any other outcome, and before the size rule's start. Set by the ledger
+    (:meth:`Ledger.add`) from the facts below -- for a calibration brief, from its builds' -- and
+    published, so a report recomputes with it"""
+    size_counts: dict[str, Any] = field(default_factory=dict)
+    """Watt's size counts of the delivery, read from the validator's own gate run (:mod:`.size`):
+    ``{version, musts, parts, bought, S}``; {} when there are none (an older Watt, an unknown
+    reader version, a report that could not be read)"""
+    size_basis: dict[str, Any] = field(default_factory=dict)
+    """how ``size`` was set, while the size rule is on: ``rule`` (:data:`SIZE_RULES`) and ``S``,
+    the S it was set from (null for size 1 by rule); on a calibration brief also ``builds``, how
+    many builds its median is over. {} on any other outcome"""
+    revision: bool = False
+    """a client round that changes a delivered version (a later round, a style round, a
+    continuation whose base is a delivered version): size 1"""
+    brief: str = ""
+    """a calibration brief's key (the claim's ``calibration`` set and id; '' on any other job):
+    its builds share one size. Kept in the validator's store and never published, as the miners
+    never learn which jobs are calibration ones"""
     void: str = ""
     """why this outcome counts for nothing ('' while it counts): a confirmed decline's rejection
     (``declined``) or the operator's (``operator: ...``). It stays in the reports, scored 0, and
@@ -302,8 +349,35 @@ def _points(
         event = "void"
         parts["void"] = o.void
     r, w = POINTS[event]
+    if o.lane == "production" and o.passed and not is_void and o.size != 1.0:
+        # pay scales with the size; the rating points (and the router's record) do not
+        w = round(w * float(o.size), 6)
+        parts["size"] = float(o.size)
     parts["event"] = event
     return r, w, event, parts
+
+
+def size_of(s: float | None, rule: Mapping[str, Any] = SIZE) -> float:
+    """The size of a delivery whose Watt count is ``s``: ``clamp((s / ref) ^ exponent, min, max)``
+    (:data:`SIZE`, or a report's ``constants.size``), rounded to 6 places; ``min`` when ``s`` is
+    None or not a positive number."""
+    low, high = float(rule["min"]), float(rule["max"])
+    try:
+        got = float(s) if s is not None else 0.0
+    except (TypeError, ValueError):
+        return low
+    if not got > 0:
+        return low
+    return round(min(high, max(low, (got / float(rule["ref"])) ** float(rule["exponent"]))), 6)
+
+
+def counted_s(counts: Mapping[str, Any], rule: Mapping[str, Any] = SIZE) -> int | None:
+    """The ``S`` of a size block read by :mod:`.size`, or None: no block, or a reader version not
+    in ``rule["watt_versions"]``."""
+    if not counts or counts.get("version") not in list(rule.get("watt_versions") or ()):
+        return None
+    got = counts.get("S")
+    return int(got) if isinstance(got, int) and not isinstance(got, bool) and got >= 0 else None
 
 
 def points(o: JobOutcome) -> tuple[float, float, str]:
@@ -737,13 +811,20 @@ def report_order(path: Path) -> tuple[int, int]:
     return int(parts[1]), int(parts[2]) if len(parts) > 2 else 0
 
 
-def _public(o: JobOutcome) -> dict[str, Any]:
-    """An outcome as a report publishes it."""
-    return asdict(o)
+def public_row(o: JobOutcome) -> dict[str, Any]:
+    """An outcome as a report publishes it: never which jobs are calibration ones (its ``brief``,
+    and a calibration brief's size rule reads ``own``-like as ``measured`` with the S it used)."""
+    row = asdict(o)
+    del row["brief"]
+    basis = row["size_basis"]
+    if basis.get("rule") in ("own", "brief"):
+        row["size_basis"] = {"rule": "measured", "S": basis.get("S")}
+    return row
 
 
 def _row(o: JobOutcome) -> dict[str, Any]:
-    return {k: v for k, v in _public(o).items() if k not in ("s", "w", "parts")}
+    """An outcome as the validator's store keeps it: its facts, the calibration brief too."""
+    return {k: v for k, v in asdict(o).items() if k not in ("s", "w", "parts")}
 
 
 @dataclass
@@ -768,11 +849,17 @@ class Ledger:
     excluded: dict[str, dict[str, Any]] = field(default_factory=dict)
     """job -> ``{"void": why, "at_ms"}``: the jobs the platform excluded (:meth:`exclude`); an
     outcome of one added later is void from its start"""
+    size_from_ms: int = 0
+    """the size rule's start (:meth:`set_size_from`; 0: off): a client delivery that ended at or
+    after it is sized, an earlier one is 1. Saved in the store and kept across restarts; each
+    report publishes it (``constants.size.from_ms``)"""
 
     def __post_init__(self) -> None:
         if self.store is not None:
             self._lock = self.store.lock
             self.excluded = dict(self.store.items("excluded"))
+            saved = self.store.get("meta", "points_size") or {}
+            self.size_from_ms = int(saved.get("from_ms") or 0)
             for row in self.store.items("outcome").values():
                 o = outcome_of(row)
                 self.jobs[_key(o)] = o
@@ -809,8 +896,64 @@ class Ledger:
                 o.void, o.void_ms = str(ex["void"]), int(o.ended_ms)
             self._mark_repeat(o)
             self.jobs[_key(o)] = o
+            self._sized(o)
             self._save(o)
+            if o.brief:
+                # a calibration brief's builds share its median: the others move with this one
+                for p in list(self.jobs.values()):
+                    if p is not o and p.brief == o.brief and self._sized(p):
+                        self._save(p)
+                        score(p)
             return score(o)
+
+    def set_size_from(self, from_ms: int) -> int:
+        """Start the size rule at ``from_ms`` (0: off), saved; every outcome held is sized again
+        by it. Answers how many changed size."""
+        with self._lock:
+            self.size_from_ms = max(0, int(from_ms))
+            if self.store is not None:
+                self.store.put("meta", "points_size", {"from_ms": self.size_from_ms})
+            moved = 0
+            for o in list(self.jobs.values()):
+                if self._sized(o):
+                    self._save(o)
+                    score(o)
+                    moved += 1
+            return moved
+
+    def _sized(self, o: JobOutcome) -> bool:
+        """Inside the lock: set ``o.size`` and ``o.size_basis`` from its facts, the size rule's
+        start and, for a calibration brief, the size counts of every build of it held. Answers
+        whether either changed."""
+        was = (o.size, dict(o.size_basis))
+        if (
+            o.lane != "production"
+            or not o.passed
+            or not self.size_from_ms
+            or o.ended_ms < self.size_from_ms
+        ):
+            o.size, o.size_basis = 1.0, {}
+        elif o.revision:
+            o.size, o.size_basis = 1.0, {"rule": "revision", "S": None}
+        elif counted_s(o.size_counts) is None:
+            o.size, o.size_basis = 1.0, {"rule": "none", "S": None}
+        elif o.brief:
+            builds = [
+                got
+                for p in self.jobs.values()
+                if p.brief == o.brief
+                and p.lane == "production"
+                and p.passed
+                and not p.revision
+                and (got := counted_s(p.size_counts)) is not None
+            ]
+            mid = float(statistics.median(builds))
+            o.size = size_of(mid)
+            o.size_basis = {"rule": "brief", "S": mid, "builds": len(builds)}
+        else:
+            own = counted_s(o.size_counts)
+            o.size, o.size_basis = size_of(own), {"rule": "own", "S": own}
+        return (o.size, o.size_basis) != was
 
     def _mark_repeat(self, o: JobOutcome) -> bool:
         """Inside the lock: set ``o.repeat`` when the ledger holds an earlier try of the same hotkey
@@ -1174,7 +1317,7 @@ class Ledger:
             "hour": now_ms // self.hour_ms,
             "at_ms": now_ms,
             "prev_sha256": self.last_sha256(),
-            "jobs": [_public(o) for o in jobs],
+            "jobs": [public_row(o) for o in jobs],
             "changes": changes,
             "rating": dict(ratings),
             "weight": dict(weight),
@@ -1200,7 +1343,7 @@ class Ledger:
             "watch": dict(watch or {}),
             "votes": dict(votes or {}),
             "einstein": {"version": __version__, "spec_version": __spec_version__},
-            "constants": CONSTANTS,
+            "constants": {**CONSTANTS, "size": {**SIZE, "from_ms": self.size_from_ms or None}},
         }
         raw = report_bytes(rep)
         sha = hashlib.sha256(raw).hexdigest()
@@ -1241,14 +1384,21 @@ def _atomic_write(path: Path, data: bytes) -> None:
 
 
 _FACTS = frozenset(f.name for f in fields(JobOutcome)) - {"s", "w", "parts"}
-"""what an outcome is rebuilt from: an older row's other keys (its effort, size, compute, vote,
-remix credit) are dropped, as its points are"""
+"""what an outcome is rebuilt from: an older row's other keys (its effort, compute, vote, remix
+credit) are dropped, as its points are; an older row's ``size`` (a word, not a number) reads 1"""
 
 
 def outcome_of(row: Mapping[str, Any]) -> JobOutcome:
     """An outcome from its stored or published row (unscored: :func:`score` fills ``s``)."""
     o = JobOutcome(**{k: v for k, v in row.items() if k in _FACTS})
     o.signals = [{k: v for k, v in dict(x).items() if k != "trust"} for x in o.signals or []]
+    if isinstance(o.size, bool) or not isinstance(o.size, (int, float)) or not o.size > 0:
+        # a row of a release from before the size rule, whose ``size`` was the brief's word
+        # ("short", "long"): not a size
+        o.size = 1.0
+    o.size = float(o.size)
+    o.size_counts = dict(o.size_counts) if isinstance(o.size_counts, Mapping) else {}
+    o.size_basis = dict(o.size_basis) if isinstance(o.size_basis, Mapping) else {}
     return o
 
 
@@ -1263,6 +1413,18 @@ def _differs(published: Any, recomputed: Mapping[str, float]) -> list[dict[str, 
     return out
 
 
+def _size_published(o: JobOutcome, sizing: Any) -> float:
+    """The size a published outcome must have by the report's size rule (``constants.size``):
+    1 without a rule, on anything but a client delivery ended at or after the rule's start, and
+    for a basis that sets none; else :func:`size_of` of the S its basis names."""
+    if not isinstance(sizing, Mapping) or not sizing.get("from_ms"):
+        return 1.0
+    if o.lane != "production" or not o.passed or o.ended_ms < int(sizing["from_ms"]):
+        return 1.0
+    s = o.size_basis.get("S") if o.size_basis.get("rule") in ("measured", "own", "brief") else None
+    return size_of(s, sizing) if s is not None else 1.0
+
+
 def recompute(report: Mapping[str, Any]) -> dict[str, Any]:
     """Rebuild every job's points, the dated changes, each miner's rating and weight, and the
     vector from one published report; list anything that differs (``mismatches``: a job's rating
@@ -1270,6 +1432,20 @@ def recompute(report: Mapping[str, Any]) -> dict[str, Any]:
     now = int(report["at_ms"])
     jobs = score_all(outcome_of(r) for r in report["jobs"])
     mismatches = []
+    # a report made before the size rule carries no ``constants.size``: every job is size 1
+    sizing = (report.get("constants") or {}).get("size")
+    for o in jobs:
+        want = _size_published(o, sizing)
+        if abs(o.size - want) > 1e-6:
+            mismatches.append(
+                {
+                    "job": o.job,
+                    "hotkey": o.hotkey,
+                    "points": "size",
+                    "published": o.size,
+                    "recomputed": want,
+                }
+            )
     for o, r in zip(jobs, report["jobs"], strict=True):
         if abs(o.s - float(r["s"])) > 1e-6:
             mismatches.append(

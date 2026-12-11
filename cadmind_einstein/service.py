@@ -133,7 +133,7 @@ from typing import Any
 from urllib.parse import parse_qsl
 
 from .desk import Desk, DeskError, not_registered_message
-from .scoring import report_order
+from .scoring import public_row, report_order
 
 MAX_BODY = 4 * 1024 * 1024
 REPORT = re.compile(r"^hour-(\d{1,12})(?:-\d{1,6})?\.(json|sha256)$")
@@ -635,7 +635,7 @@ def serve(
                             "average": average,
                             "rating": desk.ledger.ratings(desk.now_ms()),
                             "lanes_open": desk.lanes_open,
-                            "jobs": [asdict(o) for o in jobs[-200:]],
+                            "jobs": [public_row(o) for o in jobs[-200:]],
                             "miners": [asdict(m) for m in desk.miners.values()],
                             "rejections": desk.telemetry(),
                         },
@@ -759,7 +759,7 @@ def serve(
                             )
                     elif self.path == "/v1/miners/receipt":
                         jobs, weight, average = desk.ledger.snapshot(desk.now_ms())
-                        mine = [asdict(o) for o in jobs if o.hotkey == hk][-100:]
+                        mine = [public_row(o) for o in jobs if o.hotkey == hk][-100:]
                         self._send(
                             200,
                             {

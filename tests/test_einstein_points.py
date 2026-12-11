@@ -21,6 +21,7 @@ from cadmind_einstein.scoring import (
     OUTCOME_KEEP_H,
     PAD_JOBS,
     POINTS,
+    SIZE,
     THRESHOLD,
     WINDOW_H,
     JobOutcome,
@@ -503,7 +504,10 @@ class TestTheReport(unittest.TestCase):
         self.assertEqual(rep["average"], {A: 0.75, B: 0.0})
         self.assertEqual(rep["lane"], dict.fromkeys((A, B, C), "improvement"))
         self.assertIs(rep["lanes_open"], False)
-        self.assertEqual(rep["constants"], json.loads(json.dumps(CONSTANTS)))
+        self.assertEqual(
+            rep["constants"],
+            json.loads(json.dumps({**CONSTANTS, "size": {**SIZE, "from_ms": None}})),
+        )
         self.assertEqual(
             [(c["job"], c["event"]) for c in rep["changes"] if c["job"] in ("late", "t1")],
             [("late", "approved"), ("t1", "improvement_pending"), ("t1", "improvement_accepted")],

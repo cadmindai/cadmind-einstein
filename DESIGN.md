@@ -254,6 +254,35 @@ never scored.
 
 Not delivered, failed the gate, timed out, handed back (rejected), a copy: **0**, at once.
 
+**Size.** A delivered client job's weight points are its outcome's times its **size**, so a large device pays for
+the work it takes (wall time grows about as S^0.8):
+
+```
+S      = musts + made parts serving a must + distinct bought items serving a must (not fasteners, consumables)
+size   = clamp((S / 8) ^ 0.8, 1, 4)                 (scoring.SIZE, published as constants.size)
+weight points = outcome x size;  rating points = outcome
+```
+
+- **Watt counts, the validator reads.** S is Watt's own `size` block in `build/report.json` (Watt's size reader,
+  `size.version` 1, from Watt 0.23). The validator takes it from the report its **own gate run** wrote: the gate
+  runs `watt report` itself on its fork of the frozen workspace (section 4), then exports that fork, and
+  `cadmind_einstein.size` reads the export's report when its digest is the one the gate passed. The miner's report,
+  its submit and the platform's records are never read for it. A block that is missing (an older Watt), of a reader
+  version the release does not list (`constants.size.watt_versions`), or whose counts do not add up to S is no
+  size: 1.
+- **Calibration briefs** (a claim with a `calibration` set and id: the operator sends the same brief to several
+  miners) are sized by the median S of every build of that brief the validator holds, so one padded build barely
+  moves it. A job's size may change as later builds arrive, as a late signal changes its points. Which jobs are
+  calibration ones is never published: the report shows a calibration job's basis as `measured` with the S used.
+- **Revisions** (a round that changes a delivered version: a later round, a style round, a continuation from a
+  delivered base) are size 1: their work is the change, not the device.
+- **Rating, record and average stay on the outcome**: the router and the lanes rank quality, not size.
+- **Roll-out.** The rule applies to deliveries that end at or after its start (`--points-size-from <UTC time>|off`,
+  saved in the state; off by default), so it is turned on once every Watt release the gate runs writes the size
+  block. Each job in a report carries `size`, `size_counts` and `size_basis`; the report's `constants.size` carries
+  the numbers and `from_ms`, and `cadmind-recompute` checks every job's size against the S its basis names. A
+  report without `constants.size` was made before the rule: every job is size 1.
+
 - **No model scores.** The validators' votes (section 13) are recorded, published, shown to the miner and kept in the
   calibration archive; nothing in a client job's score, the weights or the router reads them.
 - **Late signals** change the job's points when they arrive, for as long as the validator holds the job (180 days
@@ -265,8 +294,8 @@ Not delivered, failed the gate, timed out, handed back (rejected), a copy: **0**
   numbers); the code is that version's `scoring.py`.
 
 **Two values per event.** Every outcome is read as one event, and an event is worth two numbers: **rating points**
-(the miner's standing) and **weight points** (its pay). On a client job the two are the same: the points above.
-They differ only on an improvement job (section 14). The table is `scoring.POINTS`, published in every report:
+(the miner's standing) and **weight points** (its pay). On a client job the two are the points above, the weight
+points times the job's size (see Size). They also differ on an improvement job (section 14). The table is `scoring.POINTS`, published in every report:
 
 | Event | Rating | Weight |
 |---|---|---|

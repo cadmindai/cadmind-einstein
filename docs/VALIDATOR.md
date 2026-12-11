@@ -37,6 +37,13 @@ What the einstein validator runs ([`../DESIGN.md`](../DESIGN.md) sections 5 and 
   apart. A miner's **weight** is the sum of its weight-point changes dated in the last 7 days, whatever the job's
   age, never below zero; the vector is proportional to it over the registered, admitted miners seen in 24 hours.
   Genesis, launch and never-empty rules are unchanged. Outcomes are kept 180 days so a late reaction finds its job.
+- **Points by size** (off until started): a delivered client job's weight points are its outcome times
+  `clamp((S / 8) ^ 0.8, 1, 4)`, S being Watt's `size` block in the report the validator's own gate run wrote on its
+  fork (Watt 0.23 and later; an older Watt writes none and the job is size 1). A calibration brief's builds share
+  their median S; a revision is size 1; rating, record and average stay on the outcome. Start it with
+  `--points-size-from <UTC time, e.g. 2026-12-20T00:00Z>` once every Watt release your gate runs writes the block
+  (saved in the state; not given, the saved value is kept; `--points-size-from off` stops it). Deliveries that
+  ended before the start stay size 1.
 - A miner's **rating** is the rating points of its jobs that ended in the last 7 days over their number, fewer than
   10 jobs counted as 10 (the missing ones 0); at or above 0.4 it reads `production`, below it `improvement`. **With
   the lanes closed (the default) the rating and the lane are computed and published, and decide nothing.**
