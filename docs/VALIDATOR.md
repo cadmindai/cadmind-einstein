@@ -38,8 +38,9 @@ What the einstein validator runs ([`../DESIGN.md`](../DESIGN.md) sections 5 and 
   age, never below zero; the vector is proportional to it over the registered, admitted miners seen in 24 hours.
   Genesis, launch and never-empty rules are unchanged. Outcomes are kept 180 days so a late reaction finds its job.
 - **Points by size** (off until started): a delivered client job's weight points are its outcome times
-  `clamp((S / 8) ^ 0.8, 1, 4)`, S being Watt's `size` block in the report the validator's own gate run wrote on its
-  fork (Watt 0.23 and later; an older Watt writes none and the job is size 1). A calibration brief's builds share
+  `clamp((S / 8) ^ 0.8, 1, 4)`, S being Watt's `size` block in the data of the validator's own gate run
+  (`run["data"]["size"]` of its `watt report`, Watt 0.23 and later; never a file in the workspace; an older Watt
+  answers none and the job is size 1). A calibration brief's builds share
   their median S; a revision is size 1; rating, record and average stay on the outcome. Start it with
   `--points-size-from <UTC time, e.g. 2026-12-20T00:00Z>` once every Watt release your gate runs writes the block
   (saved in the state; not given, the saved value is kept; `--points-size-from off` stops it). Deliveries that

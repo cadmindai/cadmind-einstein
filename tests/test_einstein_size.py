@@ -6,12 +6,10 @@ start."""
 
 from __future__ import annotations
 
-import io
 import json
 import random
 import tempfile
 import unittest
-import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +27,7 @@ from cadmind_einstein.scoring import (
     record,
     size_of,
 )
-from cadmind_einstein.size import block_counts, counts_of
+from cadmind_einstein.size import block_counts, run_counts
 from cadmind_einstein.store import Store
 from tests.test_einstein import GOOD, A, B, Clock, FakePlatform, wait_state
 
@@ -62,15 +60,6 @@ def delivered(job: str, hk: str, ended_ms: int, **facts: Any) -> JobOutcome:
     return JobOutcome(job=job, hotkey=hk, ended_ms=ended_ms, deliverable=True, kind="pass", **facts)
 
 
-def export_of(files: dict[str, Any], top: str = "ws/") -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as z:
-        for rel, value in files.items():
-            text = value if isinstance(value, str) else json.dumps(value)
-            z.writestr(top + rel, text)
-    return buf.getvalue()
-
-
 class TestFormula(unittest.TestCase):
     def test_size_is_clamped_s_over_8_to_the_0_8(self) -> None:
         self.assertEqual(size_of(8), 1.0)
@@ -87,29 +76,31 @@ class TestFormula(unittest.TestCase):
 
 
 class TestReader(unittest.TestCase):
-    def test_the_block_of_the_gate_runs_report_at_the_gated_digest(self) -> None:
-        rep = {"digest": "d1", "size": block(8, 3, 2)}
-        got = counts_of(export_of({"build/report.json": rep}), "d1")
+    def test_the_block_of_the_gate_runs_answer_at_the_gated_digest(self) -> None:
+        data = {"files": [], "guard": {"digest": "d1"}, "size": block(8, 3, 2)}
+        got = run_counts(data, "d1")
         self.assertEqual(got, {"version": 1, "musts": 8, "parts": 3, "bought": 2, "S": 13})
-        # an export with its project at the root reads the same
-        self.assertEqual(counts_of(export_of({"build/report.json": rep}, top=""), "d1"), got)
+        # a files-only run (no guard of its own) states no digest: the gate checked the fork's
+        self.assertEqual(run_counts({"size": block(8, 3, 2)}, "d1"), got)
 
     def test_anything_else_is_no_counts(self) -> None:
-        def read(rep: Any, digest: str = "d1") -> dict[str, int]:
-            return counts_of(export_of({"build/report.json": rep}), digest)
+        def read(data: Any, digest: str = "d1") -> dict[str, int]:
+            return run_counts(data, digest)
 
-        self.assertEqual(read({"digest": "d1", "size": block(8, 3, 2)}, digest="d2"), {})
-        self.assertEqual(read({"digest": "d1"}), {})  # an older Watt: no block
-        self.assertEqual(read({"digest": "d1", "size": block(8, 3, 2, version=2)}), {})
-        self.assertEqual(read({"digest": "d1", "size": block(8, 3, 2, s=40)}), {})  # not the sum
-        self.assertEqual(read({"digest": "d1", "size": {**block(8, 3, 2), "parts": -1}}), {})
-        self.assertEqual(read({"digest": "d1", "size": {**block(8, 3, 2), "musts": True}}), {})
-        self.assertEqual(read({"digest": "d1", "size": {**block(8, 3, 2), "version": True}}), {})
-        self.assertEqual(read({"digest": "d1", "size": "big"}), {})
-        self.assertEqual(read(["not", "a", "report"]), {})
-        self.assertEqual(counts_of(export_of({"build/report.json": "{not json"}), "d1"), {})
-        self.assertEqual(counts_of(b"not a zip", "d1"), {})
-        self.assertEqual(counts_of(b"", "d1"), {})
+        self.assertEqual(read({"size": {**block(8, 3, 2), "digest": "d2"}}), {})
+        self.assertEqual(read({"digest": "d2", "size": block(8, 3, 2)}), {})
+        self.assertEqual(read({"guard": {"digest": "d2"}, "size": block(8, 3, 2)}), {})
+        self.assertEqual(read({"size": block(8, 3, 2)}, digest=""), {})
+        self.assertEqual(read({"files": []}), {})  # an older Watt: no block
+        self.assertEqual(read({"size": block(8, 3, 2, version=2)}), {})
+        self.assertEqual(read({"size": block(8, 3, 2, s=40)}), {})  # not the sum
+        self.assertEqual(read({"size": {**block(8, 3, 2), "parts": -1}}), {})
+        self.assertEqual(read({"size": {**block(8, 3, 2), "parts": 2.5}}), {})
+        self.assertEqual(read({"size": {**block(8, 3, 2), "musts": True}}), {})
+        self.assertEqual(read({"size": {**block(8, 3, 2), "version": True}}), {})
+        self.assertEqual(read({"size": "big"}), {})
+        self.assertEqual(read(["not", "an", "answer"]), {})
+        self.assertEqual(read(None), {})
         self.assertEqual(block_counts(block(8, 3, 2), {**SIZE, "watt_versions": [2]}), {})
 
 
@@ -284,10 +275,13 @@ class TestJobFacts(unittest.TestCase):
 
 
 class SizedPlatform(FakePlatform):
-    """The validator's ``watt report`` writes the fork's ``build/report.json`` with Watt's size
-    block, as Watt's report step does; the design's digest is its files without ``build/``."""
+    """The validator's ``watt report`` answers Watt's size block in its run data, for the digest it
+    built (``size``: 0 for an older Watt that answers none)."""
+
+    size: Any = None
 
     def digest(self, ws: str) -> str:
+        """The design's digest, without ``.watt/`` and ``build/`` (a report may then name it)."""
         files = {
             k: v for k, v in self.ws[ws]["files"].items() if not k.startswith((".watt/", "build/"))
         }
@@ -295,15 +289,15 @@ class SizedPlatform(FakePlatform):
 
     def run(self, ws: str, command: str, args: Any = None, **kw: Any) -> dict[str, Any]:
         out = super().run(ws, command, args, **kw)
-        if command == "report" and out.get("ok"):
-            rep = {"digest": self.digest(ws), "size": block(9, 4, 3)}
-            self.ws[ws]["files"]["build/report.json"] = json.dumps(rep)
+        if command == "report" and out.get("ok") and self.size is not None:
+            out = {**out, "data": {**(out.get("data") or {}), "size": self.size}}
         return out
 
 
 class TestDeskSize(unittest.TestCase):
     def setUp(self) -> None:
         self.p = SizedPlatform()
+        self.p.size = block(9, 4, 3)
         self.ledger = Ledger(hour_ms=HOUR_MS)
         self.ledger.set_size_from(1)
         self.reg = [A, B]
@@ -343,11 +337,10 @@ class TestDeskSize(unittest.TestCase):
         self.enqueue({"job": job, "brief": "A wall hook for my coat.", **claim})
         hk, w = self.assigned()
         self.desk.accept(hk, job)
-        # the miner's own report says the device is far bigger: never read
-        mine = {"digest": "whatever", "size": block(40, 30, 20)}
-        self.p.work(
-            w["workspace"], {**GOOD, "build/report.json": json.dumps(mine)}, deliverable=True
-        )
+        self.p.work(w["workspace"], GOOD, deliverable=True)
+        # the miner's own report, at the very digest, says the device is far bigger: never read
+        mine = {"digest": self.p.digest(w["workspace"]), "size": block(40, 30, 20)}
+        self.p.ws[w["workspace"]]["files"]["build/report.json"] = json.dumps(mine)
         self.desk.submit(hk, job, w["workspace"], "d")
         st = wait_state(self.desk, job, ("done",))
         self.assertEqual(st["result"]["label"], "delivered")
@@ -361,6 +354,19 @@ class TestDeskSize(unittest.TestCase):
         self.assertEqual((o.revision, o.brief), (False, ""))
         self.assertAlmostEqual(o.size, 2**0.8, places=6)
         self.assertEqual(o.s, 0.5)
+
+    def test_a_report_the_miner_left_counts_for_nothing(self) -> None:
+        """No size in the gate run's answer (an older Watt): the miner's own report.json, with an
+        inflated S at what may be the very digest, is never read."""
+        self.p.size = None
+        o = self.deliver("j1")
+        self.assertEqual((o.size_counts, o.size, o.w), ({}, 1.0, 0.5))
+        self.assertEqual(o.size_basis, {"rule": "none", "S": None})
+
+    def test_an_invalid_block_in_the_run_is_size_1(self) -> None:
+        self.p.size = block(9, 4, 3, s=60)
+        o = self.deliver("j1")
+        self.assertEqual((o.size_counts, o.size), ({}, 1.0))
 
     def test_a_calibration_job_names_its_brief(self) -> None:
         o = self.deliver("c1", calibration={"set": "s", "id": "3"})

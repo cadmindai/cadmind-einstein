@@ -153,7 +153,7 @@ from .scoring import (
     record_of,
 )
 from .similarity import CopyCheck, CopyPolicy, Entry, fingerprint
-from .size import counts_of as size_counts_of
+from .size import run_counts
 from .store import Store
 from .style import check as style_check
 
@@ -5358,6 +5358,9 @@ class Desk:
         a reason of its own) raises :class:`_HostBlockedError`: the round ends blocked by the
         platform (:meth:`_host_blocked`), never against the miner.
 
+        A passing verdict carries ``size_counts``: Watt's size block from this run's own answer
+        (``run["data"]["size"]``, :func:`.size.run_counts`), {} when it has none that holds.
+
         Raises :class:`_GateRetryError` (and lets :class:`PlatformError` through) on our side.
         """
         jid = job.job if job is not None else ""
@@ -5513,6 +5516,7 @@ class Desk:
                 "deliverable": True,
                 "stage": str(after.get("stage") or "deliverable"),
                 "digest": digest,
+                "size_counts": run_counts(data, digest),
             }
         if not run.get("ok") or not isinstance(guard, dict) or not guard or guard.get("scope"):
             # named from what failed: the run's limit, else the errors its report found, else the
@@ -5566,6 +5570,7 @@ class Desk:
             "deliverable": True,
             "stage": str(after.get("stage") or "deliverable"),
             "digest": digest,
+            "size_counts": run_counts(data, digest),
         }
 
     def _as_delivered(self, fork: str, verdict: dict[str, Any]) -> dict[str, Any] | None:
@@ -5794,9 +5799,10 @@ class Desk:
                 }
                 outcome.deliverable, outcome.stage = False, "export"
         if verdict["deliverable"] and job.kind == "client":
-            # the size facts (DESIGN.md section 5): Watt's counts from the validator's OWN gate
-            # run (its fork's report, in the export it just made), never the miner's word
-            outcome.size_counts = size_counts_of(export, str(verdict["digest"]))
+            # the size facts (DESIGN.md section 5): Watt's counts from the data of the validator's
+            # OWN gate run (:meth:`_gate`), never a file in the workspace, never the miner's word
+            counted = verdict.get("size_counts")
+            outcome.size_counts = dict(counted) if isinstance(counted, Mapping) else {}
             outcome.revision = is_revision(job)
             outcome.brief = calibration_brief(job.calibration)
         cmap = self._cmap()

@@ -11,8 +11,8 @@ scores:
 **Its weight points are those points times its size** (:func:`size_of`, once the size rule is on:
 :attr:`Ledger.size_from_ms`): ``size = clamp((S / 8) ^ 0.8, 1, 4)``, where ``S`` is what Watt
 counted in the delivery (its ``size`` block: the must requirements, the made parts that serve one
-and the bought items, not fasteners or consumables, that serve one), read from the report of the
-validator's OWN gate run on its fork (:mod:`.size`), never from the miner's or the platform's. A
+and the bought items, not fasteners or consumables, that serve one), read from the answer of the
+validator's OWN gate run on its fork (:mod:`.size`), never from a workspace file or the miner. A
 calibration brief (one the operator sends again and again, the claim's ``calibration`` set and id)
 is sized by the median ``S`` of every build of it the ledger holds, so a job's size may change as
 later builds arrive. A revision (a round that changes a delivered version) and a delivery without

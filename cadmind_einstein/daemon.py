@@ -286,7 +286,7 @@ def parser() -> argparse.ArgumentParser:
         " after it earns its outcome times its size, from Watt's counts on the validator's own"
         " gate run; an earlier one, its outcome. A UTC time (2026-12-20T00:00Z), milliseconds"
         " since the epoch, or 'off'. Sets and saves it; not given, the saved value is kept (off"
-        " when none). Turn it on once every Watt release the gate runs writes the size block",
+        " when none). Turn it on once every Watt release the gate runs answers the size block",
     )
     ap.add_argument(
         "--pending-message-file",

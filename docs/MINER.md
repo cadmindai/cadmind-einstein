@@ -621,8 +621,9 @@ S    = the must requirements
 size = clamp((S / 8) ^ 0.8, 1, 4)
 ```
 
-Watt counts S itself (the report's `size` block, from Watt 0.23), and the validator reads it from **its own gate
-run** of your delivery, never from your report or your submit. A device with S up to 8 is size 1; the cap, 4, needs
+Watt counts S itself (its `size` block, from Watt 0.23), and the validator reads it from the answer of **its own
+gate run** of your delivery, never from any file in your workspace (your `build/report.json` included) or your
+submit. A device with S up to 8 is size 1; the cap, 4, needs
 S of about 46. A revision (a round that changes a delivered version) is size 1, and so is a delivery whose Watt
 writes no size block. Some briefs are sent to several miners; each build of such a brief gets the size of the
 median S of all its builds the validator holds, so padding one build barely moves it, and a job's size may still

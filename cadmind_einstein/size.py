@@ -1,35 +1,33 @@
-"""A delivery's size counts, as Watt wrote them in the report of the VALIDATOR'S OWN gate run
-(DESIGN.md section 5, "Size").
+"""A delivery's size counts, as Watt answered them to the VALIDATOR'S OWN gate run (DESIGN.md
+section 5, "Size").
 
 The gate (:meth:`.desk.Desk._gate`) runs ``watt report`` itself on its fork of the frozen
 workspace -- with the mutation guard, or the delivery's files only when the miner's record is a
-full guard -- and that run writes the fork's ``build/report.json``; the validator then exports its
-fork (the export every later check of the delivery reads). From Watt's size reader (version 1) on,
-the report carries a ``size`` block::
+full guard. From Watt's size reader (version 1) on, that run's JSON answer (``run["data"]``, as the
+platform returns it to the validator) carries a ``size`` block, the same as the one it writes in
+the report, for the digest the run built::
 
     "size": {"version": 1, "musts": 8, "parts": 3, "bought": 2, "S": 13,
              "counted": {...}, "left_out": {...}}
 
 ``S`` = the must requirements + the made parts that serve one + the distinct bought items, not
 fasteners or consumables, that serve one. Watt computes it from the compiled design, so the
-validator never interprets the report itself: it reads the numbers and checks they hold together.
+validator never interprets a report itself: it reads the numbers and checks they hold together.
 
-:func:`counts_of` reads it from that export only: never the miner's ``submit``, never the platform's
-record. The report must be of the digest the gate passed. Anything else -- no block (an older
-Watt), a reader version this release does not know (:data:`.scoring.SIZE` ``watt_versions``),
-counts that do not add up, a report that cannot be read -- answers {} and the delivery is size 1.
-Pure: the caller hands in the export's bytes.
+:func:`run_counts` reads it from the run's answer only: never a file in the workspace or its export
+(``build/report.json`` there may be one the miner left), never the miner's ``submit``, never the
+platform's record. A digest the answer states (in the block, beside it, or the guard's) must be
+the one the gate passed; the gate itself checks the fork is still at that digest after the run.
+Anything else -- no block (an older Watt), a reader version this release does not know
+(:data:`.scoring.SIZE` ``watt_versions``), counts that do not add up, another digest -- answers
+{} and the delivery is size 1.
 """
 
 from __future__ import annotations
 
-import io
-import json
-import zipfile
 from collections.abc import Mapping
 from typing import Any
 
-from .answers import MAX_REPORT_BYTES, _project_entries
 from .scoring import SIZE
 
 COUNTS = ("musts", "parts", "bought")
@@ -45,9 +43,9 @@ def _count(value: Any) -> int | None:
 
 
 def block_counts(block: Any, rule: Mapping[str, Any] = SIZE) -> dict[str, int]:
-    """``{version, musts, parts, bought, S}`` of a report's ``size`` block, or {}: not an object,
-    a reader version not in ``rule["watt_versions"]``, a count that is not a whole number from 0,
-    or an ``S`` that is not their sum."""
+    """``{version, musts, parts, bought, S}`` of a ``size`` block, or {}: not an object, a reader
+    version not in ``rule["watt_versions"]``, a count that is not a whole number from 0, or an
+    ``S`` that is not their sum."""
     if not isinstance(block, Mapping):
         return {}
     version = block.get("version")
@@ -61,20 +59,21 @@ def block_counts(block: Any, rule: Mapping[str, Any] = SIZE) -> dict[str, int]:
     return {"version": int(version), **{k: int(v or 0) for k, v in got.items()}}
 
 
-def counts_of(export: bytes, digest: str, rule: Mapping[str, Any] = SIZE) -> dict[str, int]:
-    """The size counts of the validator's own export of its fork (:func:`block_counts` of its
-    ``build/report.json``), when that report is of ``digest`` (the digest the gate passed); {}
-    otherwise."""
-    if not export or not digest:
+def run_counts(data: Any, digest: str, rule: Mapping[str, Any] = SIZE) -> dict[str, int]:
+    """The size counts of the validator's own gate run (:func:`block_counts` of ``data["size"]``,
+    ``data`` being the run's JSON answer) for ``digest``, the digest the gate passed; {} when there
+    is no block, it does not read, or the answer states another digest."""
+    if not isinstance(data, Mapping) or not digest:
         return {}
-    try:
-        with zipfile.ZipFile(io.BytesIO(export)) as z:
-            info = _project_entries(z).get("build/report.json")
-            if info is None or info.file_size > MAX_REPORT_BYTES:
-                return {}
-            report = json.loads(z.read(info))
-    except (zipfile.BadZipFile, OSError, ValueError, RecursionError):
+    block = data.get("size")
+    if not isinstance(block, Mapping):
         return {}
-    if not isinstance(report, Mapping) or str(report.get("digest") or "") != digest:
+    guard = data.get("guard")
+    stated = [
+        x.get("digest")
+        for x in (block, data, guard if isinstance(guard, Mapping) else {})
+        if x.get("digest") is not None
+    ]
+    if any(str(d) != digest for d in stated):
         return {}
-    return block_counts(report.get("size"), rule)
+    return block_counts(block, rule)
