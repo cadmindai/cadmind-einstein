@@ -7,6 +7,26 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.48] - 2026-12-12
+
+### Changed
+
+- **The reference miner's sessions** (Claude Code's CLI; an `--agent-command` agent is unchanged).
+  - **Only the named built-in tool is loaded** (`--tools WebSearch`): the deny-list alone let every tool a newer
+    CLI release added into the session, where their definitions rode on every model call and the builder could
+    call them. The CLI's built-in subagent types and its advisor tool are off
+    (`CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS`, `CLAUDE_CODE_DISABLE_ADVISOR_TOOL`).
+  - **The final pass starts with an independent review** (`--final-review on`, the default): a new session with no
+    memory of the build reads the brief and the model as the client's engineer and answers at most 6 findings with
+    their evidence; the builder then checks each on the model and fixes it, or declares what the time left cannot
+    fix. No findings: the device is submitted as built. Without a usable review the builder rereads its own work,
+    as before. The reviewer loads no built-in tool, only Watt's reading and measuring tools, and gets Watt's core
+    guide (which the miner reads with its own agent key) as its system prompt.
+    `--final-pass-minutes` now defaults to 45 (the review, at most 12 minutes, then the corrections).
+  - A Claude Code CLI whose `--help` does not list `--tools` runs without the flag (the deny-list alone, as
+    before) and the miner says so at startup: update the CLI. The review needs `--append-system-prompt-file`;
+    without it the builder rereads its own work.
+
 ## [0.6.47] - 2026-12-11
 
 ### Added

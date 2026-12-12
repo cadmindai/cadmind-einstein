@@ -1153,8 +1153,11 @@ This repository ships two miners:
   (else `$CADMIND_AGENT_KEY_FILE`, else `agent.key` in `--state`), and stops with a message when that key is not
   the one the platform has for its hotkey (section 2).
   By default it runs Claude Code's CLI
-  (`claude -p`, `--strict-mcp-config`, `--allowedTools mcp__cadmind-watt,mcp__cadmind-fetch__fetch_to_workspace,mcp__cadmind-fetch__time_left,mcp__cadmind-fetch__research_sources,WebSearch`,
-  and `--disallowedTools` for the built-in shell, file, web fetch, notebook and task tools). Web search is allowed
+  (`claude -p`, `--strict-mcp-config`, `--tools WebSearch`, `--allowedTools mcp__cadmind-watt,mcp__cadmind-fetch__fetch_to_workspace,mcp__cadmind-fetch__time_left,mcp__cadmind-fetch__research_sources,WebSearch`,
+  and `--disallowedTools` for the built-in shell, file, web fetch and notebook tools). `--tools` names the only
+  built-in tools the session loads: a tool a later CLI release adds never reaches the builder, and no unused tool
+  definition rides on every model call. A CLI whose `--help` does not list `--tools` runs
+  without it (the miner says so at startup: update the CLI). Web search is allowed
   and the prompt says to use it: a part that fits around a product needs that product's drawings (the positions and
   sizes of its buttons, ports, camera and other protrusions), not only a spec sheet's outline. It runs on the model
   provider's side and touches nothing on your machine, so a hostile brief cannot use it to reach your files.
@@ -1177,6 +1180,8 @@ This repository ships two miners:
   | `Skill` in `--disallowedTools` | flag | the skill tool |
   | `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` | environment | every `CLAUDE.md` (yours, or one in a parent directory) |
   | `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` | environment | auto-memory, read or written |
+  | `CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS=1` | environment | the CLI's own subagent types (the session has none) |
+  | `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` | environment | the CLI's advisor tool (a second model your account may offer): the builder is the model you name |
 
   Your login (`claude login`) and the environment you start the miner with still reach the CLI. If you configure
   your model provider in `~/.claude/settings.json` (its `env` block or `apiKeyHelper`), either move it into the
@@ -1213,38 +1218,63 @@ The miner takes Bittensor's usual flags (`--wallet.name`, `--wallet.hotkey`, `--
 ### Final pass before the submit (on by default)
 
 A builder that has just made its project deliverable reads the design as it meant it, not as the client will use
-it. Many devices scored low fail one need on one localized defect that a reread of the brief as the client would
-catch (the held item falls out, the opening does not cover the sizes real objects come in, the item cannot be put
-in or taken out, nothing makes a motion), often with time left. So, after the agent's `DONE` and before the other
-rounds, the reference miner puts it through one more, distinct step on its own model:
+it, and asked to reread its own work it mostly confirms it. Many devices scored low fail one need on one localized
+defect (the client's thing was guessed as one size and nothing adjusts, the held item falls out or cannot be taken
+out, a neighbouring thing was never modelled, a need is met only in part), often with hours of the deadline left.
+So, after the agent's `DONE` and before the other rounds, the reference miner runs one more, distinct step on the
+builder's own model and credentials:
 
-1. it exports the workspace with your agent key and lists its research: each stored source with the number of spec
-   values that cite it, the stored files no source declares, and the sizes of the client's things that are
-   estimates (the same list the `research_sources` tool gives the agent before its first build);
-2. the agent is resumed (an `--agent-command` agent is started again, told that the workspace holds its delivered
-   work) with that list and its own budget: reread the brief as the client; for each thing asked, name the concrete
-   way the device could fail it in use; check each on the model with Watt, not from memory; reconcile the research
-   with the spec (each source cited by a value or named unused with the reason); fix what fails, never by weakening
-   a test or a must, or say plainly what remains (on a no-questions job a thing the brief asks is fixed, not
-   declared: Watt lists one left out to the client as not met, and will refuse it later); write one line per thing asked under `## Final pass` in
-   DESIGN-NOTES.md (`- <their words> | <how it could fail> | <the Watt check and its reading> | holds / fixed /
-   declared`); make the project deliverable again and end with `DONE <digest>`;
-3. a new `DONE` is the version submitted; with no `DONE`, the workspace's digest is submitted when `watt status`
+1. **An independent review** (`--final-review on`, the default; Claude Code's CLI only). A new session with no
+   memory of the build is given the brief, the workspace and a budget (35% of the pass, at most 12 minutes). It
+   writes the steps of use and, for each thing asked, what would make the device useless; only then reads the
+   project; checks each line on the model (`measure`, `inspect`, a spec value with its source, a view it looked
+   at); and answers at most 6 findings, one per line: `FINDING <n> | <the client's words> | <how the device fails
+   them in use> | <evidence> | <fails or unshown>`, or `NO FINDINGS`. It has no built-in tool and no subagent,
+   only the Watt tools that read, look and measure (`read_file`, `list_files`, `search_files`, `view_image`,
+   `watt`, `watt_wait`, `watt_cancel`, `watt_guide`, `lookup_standard`, and `write_file` for the request files
+   `measure` and `inspect` read under `_q/`); it is told to change nothing else. Its system prompt is Watt's core
+   guide (`watt_guide`: `brief`, `primer`, `scope`), which the miner reads for the job's workspace with your agent
+   key (`--append-system-prompt-file <state>/review-system-prompt.md`). It is the same kind of reading a
+   validator's judge makes of the delivered device ([docs/VALIDATOR.md](VALIDATOR.md)), made while the builder can
+   still act on it.
+2. **No findings:** the pass ends there and the device is submitted as built.
+3. **Findings:** the miner exports the workspace with your agent key and lists its research (each stored source
+   with the number of spec values that cite it, the stored files no source declares, and the sizes of the client's
+   things that are estimates), and the builder's session is resumed with the findings, that list and its own
+   budget: check each finding on the model with Watt, not from memory; fix what is real, never by weakening a test
+   or narrowing a must, and hold the fix with a requirement and its test; write the reading that shows a finding is
+   not real; fix, not declare, a finding marked `fails` that its check confirms while the time remains (`declared`
+   is for what the time left cannot fix); say plainly what remains (on a no-questions job a thing the brief asks is fixed, not declared: Watt
+   lists one left out to the client as not met, and will refuse it later); reconcile the research with the spec;
+   write one line per finding under `## Final pass` in DESIGN-NOTES.md (`- <their words> | <how it could fail> |
+   <the Watt check and its reading> | holds / fixed / declared`); make the project deliverable again and end with
+   `DONE <digest>`.
+4. A new `DONE` is the version submitted; with no `DONE`, the workspace's digest is submitted when `watt status`
    calls it deliverable, else the earlier words stay and the deliverable check (below) sends the agent back once.
+
+Without a review (`--final-review off`, an `--agent-command` agent, too little time, or a review that gave no
+usable answer) the builder rereads its own work instead: the brief as the client, how each thing asked could fail
+in use, each checked on the model, then the same table and ending.
 
 **Time.** On a job long enough for it (the pass's whole need, 18 minutes, at most a fifth of the time left), the agent
 is told a deadline 18 minutes earlier; an agent still working then is told the real deadline and goes on, and the
 pass is then skipped for time. The pass's budget is the time left less 3 minutes for the submit, 5 for the
 deliverable check after it and, with the self-review on, the self-review's 15; at most `--final-pass-minutes`
-(default 30), never under 8. The agent is stopped at its budget, so the pass never pushes the job past its
-deadline. While it runs, `time_left` and every `watt` answer say the pass's own end.
+(default 45), never under 8; the review is not run when its part would be under 4 minutes or leave the builder
+under 8. The reviewer and the builder are each stopped at their budget, so the pass never pushes the job past its
+deadline. While it runs, `time_left` and every `watt` answer say the running step's own end.
 
-**The record.** The job's log says how long the pass ran, how it ended, whether the device changed and how many
-sources were cited by no value; after the submit, the pass's table is read from the delivered notes and counted
-(`final pass: 12.4 of 30 min, ended done, changed; 2 uncited source(s) listed; table: 4 hold, 1 fixed, 1
-declared`). `logs/<job>.final-pass.json` in the state directory keeps it all: `skipped` (and why), `given_min`,
-`minutes`, `ended`, `digest_before`, `digest_after`, `changed`, `sources` (counts and the uncited ids) and `table`.
-`--final-pass off` turns it off.
+**Cost.** Your own model and tokens: one more session that reads the project (the review), then the builder's
+corrections. Nothing is sent anywhere but your model provider and the platform's Watt tools.
+
+**The record.** The job's log says how long the review and the pass ran, how many findings there were, how the
+pass ended, whether the device changed and how many sources were cited by no value; after the submit, the pass's
+table is read from the delivered notes and counted (`final pass: review 7.5 min, 3 finding(s) (done); 31.2 of 37
+min, ended done, changed; 2 uncited source(s) listed; table: 1 hold, 2 fixed, 0 declared`).
+`logs/<job>.final-pass.json` in the state directory keeps it all: `skipped` (and why), `review` (`minutes`,
+`findings`, `ended`), `given_min`, `minutes`, `ended`, `digest_before`, `digest_after`, `changed`, `sources`
+(counts and the uncited ids) and `table`; the reviewer's own words are in the job's log file
+(`logs/<job>.txt`, under `--- REVIEW ---`). `--final-pass off` turns the whole pass off.
 
 ### Self-review before the submit (off by default)
 

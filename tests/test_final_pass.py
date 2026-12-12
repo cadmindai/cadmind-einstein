@@ -206,17 +206,17 @@ class TestThePass(unittest.TestCase):
         return rnd, seen
 
     def test_the_builder_gets_the_reread_with_the_research_and_its_own_budget(self) -> None:
-        rnd, seen = self.make(left_min=40.0)
+        rnd, seen = self.make(left_min=60.0)
         rnd.run()
         (msg,) = seen["messages"]
         self.assertIn("Reread the brief", msg)
         self.assertIn("CITED BY NO VALUE", msg)
         self.assertIn("`## Final pass`", msg)
-        # 40 min left: 3 kept for the submit and 5 for the deliverable check
-        self.assertEqual(seen["budgets"], [32 * 60 - 2 * 60])  # capped at the 30-minute default
-        self.assertIn("30 minutes for this", msg)
+        # 60 min left: 3 kept for the submit and 5 for the deliverable check
+        self.assertEqual(seen["budgets"], [45 * 60])  # capped at the 45-minute default
+        self.assertIn("45 minutes for this", msg)
         # the builder is told the pass's end while it runs, then the job's real deadline
-        self.assertEqual(seen["told_during"], [((1000 + 30 * 60) * 1000)])
+        self.assertEqual(seen["told_during"], [((1000 + 45 * 60) * 1000)])
         self.assertEqual(seen["told"][-1], seen["deadline_ms"])
         r = rnd.summary()
         self.assertEqual(
@@ -224,7 +224,7 @@ class TestThePass(unittest.TestCase):
         )
         self.assertEqual((r["digest_before"], r["digest_after"]), ("sha256:aa", "sha256:bb"))
         self.assertEqual(r["sources"]["uncited"], ["spread"])
-        self.assertEqual(r["given_min"], 30)
+        self.assertEqual(r["given_min"], 45)
         self.assertEqual(r["minutes"], 5.0)
         self.assertIn("sha256:bb", rnd.text)
 

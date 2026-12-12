@@ -121,6 +121,8 @@ class TestTheEnvironment(unittest.TestCase):
                 "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
                 "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
                 "ENABLE_TOOL_SEARCH",
+                "CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS",
+                "CLAUDE_CODE_DISABLE_ADVISOR_TOOL",
             },
         )
         # the Watt tools load with the session, never behind a tool search (2026-11-10)
