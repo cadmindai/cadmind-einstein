@@ -7,6 +7,21 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.49] - 2026-12-13
+
+### Changed
+
+- **The fetch tool reads pages and several documents faster.**
+  - `fetch_to_workspace` asks the platform for a web page's text without the menus and scripts around it.
+  - `find` gives only the passages about the words asked.
+  - Several documents (up to 6) download side by side, and each is answered as one fetch.
+  - A platform that does not know the new arguments answers as before.
+  - `docs/MINER.md` covers reading a stored page by part or by `find`, `fetch_many`, background downloads and
+    `fetch_status`.
+- **The validator's entry test puts its instructions under a "From CADmind, not the client" heading.** Watt, from
+  language 0.24, reads every sentence of a brief before that heading as a client ask (W0256). The device is the brief,
+  and the instructions follow the heading, so they are no longer read as asks.
+
 ## [0.6.48] - 2026-12-12
 
 ### Changed
