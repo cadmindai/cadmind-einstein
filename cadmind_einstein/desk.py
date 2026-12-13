@@ -1027,17 +1027,17 @@ def _clean(text: Any, limit: int) -> str:
     return "".join(ch for ch in words if ch.isprintable())[:limit]
 
 
-ADMISSION_BRIEF = """Entry test to the einstein subnet. There is no client: nobody answers
-questions, so decide every open question yourself and record each decision with its reason.
+ADMISSION_BRIEF = """A small stand that holds a phone upright on a desk, in portrait or in
+landscape, with a way through for its charging cable. It must not tip over when the phone is
+tapped, and the phone must come out with one hand.
 
-The device: a small stand that holds a phone upright on a desk, in portrait or in landscape, with a
-way through for its charging cable. It must not tip over when the phone is tapped, and the phone
-must come out with one hand.
+## From CADmind, not the client: the entry test
 
-Choose the sizes, the material and the way it is made, and state where each figure comes from.
-Make the project deliverable -- `watt status` deliverable, every must proven -- and submit it before
-the deadline. The validator then runs its own guard on it, as on a client's job. The test is not
-scored.
+This is the entry test to the einstein subnet. There is no client: nobody answers questions,
+so decide every open question yourself and record each decision with its reason. Choose the sizes,
+the material and the way it is made, and state where each figure comes from. Make the project
+deliverable -- `watt status` deliverable, every must proven -- and submit it before the deadline.
+The validator then judges it as it judges a client's job. The test is not scored.
 """
 
 

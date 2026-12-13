@@ -449,6 +449,17 @@ class TestEntryTestGates(_Case):
         self.assertNotIn("watt example", ADMISSION_BRIEF)
         self.assertIn("decide every open question", ADMISSION_BRIEF)
 
+    def test_the_entry_test_s_instructions_are_not_the_client_s_words(self) -> None:
+        # Watt (language 0.24+) reads every sentence of a brief as a client ask (W0256) up to a
+        # line "## From CADmind, not the client": the instructions sit after it, the device before.
+        head, sep, ours = ADMISSION_BRIEF.partition("\n## From CADmind, not the client")
+        self.assertEqual(sep, "\n## From CADmind, not the client")
+        self.assertIn("phone", head)
+        ours_only = ("decide every open question", "watt status", "validator", "not scored")
+        for said in ours_only:
+            self.assertNotIn(said, head)
+            self.assertIn(said, ours)
+
     def test_an_unproven_must_fails_the_entry_test(self) -> None:
         self.desk.approve(A)
         self.key(A)
