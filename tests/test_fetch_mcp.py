@@ -347,8 +347,58 @@ class TestTheTool(unittest.TestCase):
         path, headers, body = self.platform.asked[0]
         self.assertEqual(path, "/api/agent/workspaces/ag-0123/stored")
         self.assertEqual(headers["Authorization"], "Bearer cma_secret")
-        self.assertEqual(body, {"url": url, "save_as": "ds.pdf"})
+        # the page's text without the site around it is asked for; an older platform ignores it
+        self.assertEqual(body, {"url": url, "save_as": "ds.pdf", "extract": True})
         self.assertEqual(self.platform.calls, [])  # nothing downloaded, nothing uploaded
+
+    def test_find_asks_for_the_passages_about_those_words(self) -> None:
+        self.platform.extra = {"answer": "stored assets/ds: pdf"}
+        url = self.base + "/ds.pdf"
+        got = self.call(self.server, workspace="ag-1", url=url, save_as="ds", find=" hole spacing ")
+        self.assertNotIn("isError", got)
+        wanted = {"find": "hole spacing"}
+        self.assertEqual(self.platform.asked[0][2]["extract"], wanted)
+        self.assertEqual(self.platform.calls[0][2]["extract"], wanted)
+        self.call(self.server, workspace="ag-1", url=url, save_as="ds")
+        self.assertIs(self.platform.calls[1][2]["extract"], True)
+
+    def test_several_documents_are_each_answered_in_the_order_asked(self) -> None:
+        self.platform.extra = {"answer": "stored by upload"}
+        self.platform.held = {self.base + "/held.pdf"}
+        docs = [
+            {"url": self.base + "/ds.pdf", "save_as": "a.pdf"},
+            {"url": self.base + "/held.pdf", "save_as": "h.pdf", "find": "pitch"},
+            {"url": self.base + "/403", "save_as": "no.html"},
+            {"url": "http://10.0.0.1/x", "save_as": "x.pdf"},
+            {"url": self.base + "/moved", "save_as": "m.pdf"},
+        ]
+        got = self.call(self.server, workspace="ag-1", documents=docs)
+        self.assertNotIn("isError", got)
+        parts = got["content"][0]["text"].split("\n\n")
+        self.assertEqual(len(parts), 5)
+        self.assertEqual(parts[0], "[1] stored by upload")
+        self.assertEqual(parts[1], "[2] stored assets/h.pdf (stored copy 2026-10-09)")
+        self.assertTrue(parts[2].startswith(f"[3] not fetched: {self.base}/403: "), parts[2])
+        self.assertTrue(parts[3].startswith("[4] not fetched: http://10.0.0.1/x: "), parts[3])
+        self.assertTrue(parts[4].startswith("[5] stored by upload\nREDIRECTED"), parts[4])
+        self.assertEqual([c[2]["save_as"] for c in self.platform.calls], ["a.pdf", "m.pdf"])
+        self.assertEqual(self.platform.asked[1][2]["extract"], {"find": "pitch"})
+        self.assertNotIn(  # a url the download would refuse is never named to the platform
+            "http://10.0.0.1/x", [a[2]["url"] for a in self.platform.asked]
+        )
+        for bad in ([], [{"url": "u"}], "x", [docs[0]] * 7):
+            with self.subTest(bad=bad):
+                self.assertTrue(self.call(self.server, workspace="ag-1", documents=bad)["isError"])
+
+    def test_the_tool_of_before_is_called_as_before(self) -> None:
+        from cadmind_einstein.fetch_mcp import TOOL_SCHEMA
+
+        props = TOOL_SCHEMA["inputSchema"]["properties"]
+        self.assertLessEqual({"workspace", "url", "save_as"}, set(props))
+        self.assertEqual(TOOL_SCHEMA["inputSchema"]["required"], ["workspace"])
+        got = self.call(self.server, workspace="ag-1", url=self.base + "/ds.pdf")
+        self.assertTrue(got["isError"])
+        self.assertIn("takes workspace, url and save_as", got["content"][0]["text"])
 
     def test_no_stored_copy_or_an_older_platform_downloads_and_uploads_as_before(self) -> None:
         old = Platform(old=True)

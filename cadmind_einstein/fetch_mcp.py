@@ -47,6 +47,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
@@ -260,15 +261,26 @@ def download(
 # -- the upload -----------------------------------------------------------------------------------
 
 
-def upload(platform: str, key: str, workspace: str, got: Download, save_as: str) -> dict[str, Any]:
-    """Store ``got`` in the workspace through the platform's upload route; its answer."""
-    body = {
+def upload(
+    platform: str,
+    key: str,
+    workspace: str,
+    got: Download,
+    save_as: str,
+    extract: Any = None,
+) -> dict[str, Any]:
+    """Store ``got`` in the workspace through the platform's upload route; its answer.
+    ``extract`` (:func:`extract_of`): a web page is answered as its text without the site around
+    it. A platform older than the argument ignores it and answers as it always did."""
+    body: dict[str, Any] = {
         "url": got.final_url,
         "save_as": save_as,
         "data_base64": base64.b64encode(got.data).decode("ascii"),
         "retrieved": time.strftime("%Y-%m-%d", time.gmtime()),
         "content_type": got.content_type,
     }
+    if extract is not None:
+        body["extract"] = extract
     req = urllib.request.Request(  # noqa: S310 -- the operator's own platform URL (http/https checked)
         f"{platform.rstrip('/')}/api/agent/workspaces/{quote(workspace, safe='')}/upload",
         data=json.dumps(body).encode(),
@@ -294,17 +306,20 @@ def upload(platform: str, key: str, workspace: str, got: Download, save_as: str)
 
 
 def stored(
-    platform: str, key: str, workspace: str, url: str, save_as: str
+    platform: str, key: str, workspace: str, url: str, save_as: str, extract: Any = None
 ) -> dict[str, Any] | None:
     """The platform's stored copy of ``url``, put in the workspace as a fetch stores it, and its
     answer; None when it holds none. Asked before a download: a document another job already
     fetched is not downloaded and uploaded again, and no fetch of the workspace's budget is spent
     on it. None as well for a platform older than the route, one that does not answer in time, or
     any refusal: the document is then downloaded as before, and a real refusal (a spent budget,
-    a closed workspace) is said by the upload."""
+    a closed workspace) is said by the upload. ``extract``: as :func:`upload`."""
+    body: dict[str, Any] = {"url": url, "save_as": save_as}
+    if extract is not None:
+        body["extract"] = extract
     req = urllib.request.Request(  # noqa: S310 -- the operator's own platform URL (http/https checked)
         f"{platform.rstrip('/')}/api/agent/workspaces/{quote(workspace, safe='')}/stored",
-        data=json.dumps({"url": url, "save_as": save_as}).encode(),
+        data=json.dumps(body).encode(),
         method="POST",
         headers={
             "Authorization": f"Bearer {key}",
@@ -318,6 +333,13 @@ def stored(
     except (OSError, ValueError):  # an HTTPError (404: none held) is an OSError
         return None
     return out if isinstance(out, dict) and out.get("path") else None
+
+
+def extract_of(find: object) -> Any:
+    """What the platform is asked of a web page: its text without the site around it (menus,
+    scripts, cookie notices), in parts; with ``find``, only the passages about those words."""
+    words = find.strip()[:200] if isinstance(find, str) else ""
+    return {"find": words} if words else True
 
 
 def askable(url: str, resolver: Resolver | None = None) -> bool:
@@ -342,6 +364,9 @@ def askable(url: str, resolver: Resolver | None = None) -> bool:
 
 # -- the MCP server -------------------------------------------------------------------------------
 
+MANY = 6
+"""Documents one call may ask for: downloaded side by side, stored one after the other."""
+
 TOOL_SCHEMA: dict[str, Any] = {
     "name": TOOL,
     "title": "Fetch a document from this builder's own connection",
@@ -356,7 +381,14 @@ TOOL_SCHEMA: dict[str, Any] = {
         "Answers the stored path, sha256, size, type and date for the `source` record (add "
         'fetched_by = "builder"), and the text of an HTML or text page; a stored PDF is read with '
         "read_file (by pages; a page with no text: view_image with page). Public http(s) "
-        "addresses only, 15 MB at most, 20 s. One fetch of the workspace's budget, as `fetch`."
+        "addresses only, 15 MB at most, 20 s. One fetch of the workspace's budget, as `fetch`. "
+        "A web page is answered as its text without the site around it (menus, scripts and "
+        "notices left out): its first part, and how many parts it has. Give `find` (the words "
+        "you are after: a part number, 'hole spacing') to get only the passages about them. "
+        "Read the rest of a stored page with read_file and `part` or `find`, never by line "
+        "offsets of its HTML. Several documents at once: `documents` (up to "
+        f"{MANY}) in place of url and save_as; they are downloaded side by side and each is "
+        "answered as one fetch, numbered in the order asked."
     ),
     "inputSchema": {
         "type": "object",
@@ -364,8 +396,28 @@ TOOL_SCHEMA: dict[str, Any] = {
             "workspace": {"type": "string", "description": "the job's workspace id (ag-...)"},
             "url": {"type": "string", "description": "the http(s) address of the document"},
             "save_as": {"type": "string", "description": "a file name, e.g. ds_magnet.pdf"},
+            "find": {
+                "type": "string",
+                "description": "words you are after in a web page: only the passages about them",
+            },
+            "documents": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": MANY,
+                "description": "several documents in one call, in place of url and save_as",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "url": {"type": "string"},
+                        "save_as": {"type": "string"},
+                        "find": {"type": "string"},
+                    },
+                    "required": ["url", "save_as"],
+                    "additionalProperties": False,
+                },
+            },
         },
-        "required": ["workspace", "url", "save_as"],
+        "required": ["workspace"],
         "additionalProperties": False,
     },
     "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True},
@@ -471,15 +523,76 @@ class Server:
         ws, url, save_as = args.get("workspace"), args.get("url"), args.get("save_as")
         if not all(isinstance(x, str) and x for x in (ws, url, save_as)):
             raise FetchError(f"{TOOL} takes workspace, url and save_as (strings)")
+        extract = extract_of(args.get("find"))
         if askable(str(url), self.fences["resolver"]):
-            held = stored(self.platform, self.key, str(ws), str(url), str(save_as))
+            held = stored(self.platform, self.key, str(ws), str(url), str(save_as), extract)
             if held is not None:
                 return held
-        got = download(str(url), **self.fences)
-        out = upload(self.platform, self.key, str(ws), got, str(save_as))
+        return self._uploaded(str(ws), str(save_as), download(str(url), **self.fences), extract)
+
+    def _uploaded(self, ws: str, save_as: str, got: Download, extract: Any) -> dict[str, Any]:
+        out = upload(self.platform, self.key, ws, got, save_as, extract)
         if got.final_url != got.url:
             out.setdefault("asked", got.url)
         return out
+
+    def fetch_many(self, args: dict[str, Any]) -> str:
+        """``documents``: each as :meth:`fetch_to_workspace` would fetch it alone. The platform's
+        stored copies are asked for first, the others are downloaded side by side (the slow
+        part), then stored one after the other (the platform runs one command of a key at a
+        time). The answers, numbered in the order asked; one document's refusal is said in its
+        place and never fails the others."""
+        ws, docs = args.get("workspace"), args.get("documents")
+        if (
+            not isinstance(ws, str)
+            or not ws
+            or not isinstance(docs, list)
+            or not 1 <= len(docs) <= MANY
+            or not all(
+                isinstance(d, dict)
+                and all(isinstance(d.get(k), str) and d.get(k) for k in ("url", "save_as"))
+                for d in docs
+            )
+        ):
+            raise FetchError(
+                f"{TOOL} with documents takes workspace and 1 to {MANY} documents, each with"
+                " url and save_as (strings)"
+            )
+        answers: list[str | None] = [None] * len(docs)
+        missing: list[int] = []
+        for i, d in enumerate(docs):
+            held = None
+            if askable(d["url"], self.fences["resolver"]):
+                held = stored(
+                    self.platform, self.key, ws, d["url"], d["save_as"], extract_of(d.get("find"))
+                )
+            if held is None:
+                missing.append(i)
+                continue
+            try:
+                answers[i] = said(held)
+            except FetchError as e:
+                answers[i] = f"not fetched: {d['url']}: {e}"
+
+        def get(i: int) -> Download | FetchError:
+            try:
+                return download(docs[i]["url"], **self.fences)
+            except FetchError as e:
+                return e
+
+        if missing:
+            with ThreadPoolExecutor(max_workers=len(missing)) as pool:
+                downloads = list(pool.map(get, missing))
+            for i, got in zip(missing, downloads, strict=True):
+                d = docs[i]
+                try:
+                    if isinstance(got, FetchError):
+                        raise got
+                    out = self._uploaded(ws, d["save_as"], got, extract_of(d.get("find")))
+                    answers[i] = said(out)
+                except FetchError as e:
+                    answers[i] = f"not fetched: {d['url']}: {e}"
+        return "\n\n".join(f"[{i}] {a}" for i, a in enumerate(answers, 1))
 
     def research_sources(self, args: dict[str, Any]) -> str:
         ws = args.get("workspace")
@@ -532,8 +645,12 @@ class Server:
                     f"{SOURCES_TOOL}",
                 )
             args = params.get("arguments") or {}
+            args = args if isinstance(args, dict) else {}
             try:
-                text = said(self.fetch_to_workspace(args if isinstance(args, dict) else {}))
+                if args.get("documents") is not None:
+                    text = self.fetch_many(args)
+                else:
+                    text = said(self.fetch_to_workspace(args))
             except FetchError as e:
                 return _result(ident, {"content": [_text(str(e))], "isError": True})
             return _result(ident, {"content": [_text(text)]})

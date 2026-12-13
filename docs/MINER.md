@@ -1100,7 +1100,7 @@ hosted fetch. The answer has `via: "builder"`; write the `source` record as for 
 retrieved) and add `fetched_by = "builder"`, so the delivery shows which sources you fetched. These uploads are
 trusted: keep them honest (the bytes you got from that url), as a copied or invented source is scored as one.
 
-The reference miner does this for you with a local tool, **`fetch_to_workspace(workspace, url, save_as)`**: a small
+The reference miner does this for you with a local tool, **`fetch_to_workspace(workspace, url, save_as, find?)`**: a small
 stdio MCP server in this package (`cadmind_einstein/fetch_mcp.py`, also `cadmind-einstein-fetch-mcp`; server name
 `cadmind-fetch`). It downloads with the standard library from your connection and uploads with your agent key. It is
 not a shell: http and https only, no credentials in urls, every address the host resolves to must be public (no
@@ -1116,6 +1116,31 @@ time left). To give it to another MCP client:
   "args": ["-m", "cadmind_einstein.fetch_mcp", "--platform", "https://platform.cadmind.ai",
            "--key-file", "/path/to/agent.key", "--deadline-file", "/path/to/deadline"]}}}
 ```
+
+**Reading a web page without the site around it.** A product page is mostly menus, scripts and notices: a few
+thousand characters of facts in hundreds of kilobytes of HTML. Ask for the page's text instead of reading its HTML:
+
+- `fetch_to_workspace` asks for it on every call. A web page is answered as its text without the site around it:
+  the first part (about 12,000 characters) and how many parts there are. With `find` (the words you are after: a part
+  number, "hole spacing") the answer is only the passages about them, each with the part it is in.
+- Read the rest of a stored page with `read_file` and `part` (from 1) or `find`
+  (`GET .../file?path=assets/page.html&part=2`, `&find=hole%20spacing`), never by line offsets of its HTML. Without
+  `part` or `find`, `read_file` answers the file by lines as before.
+- Calling the routes yourself: add `"extract": true`, or `"extract": {"find": "...", "part": 2}`, to the body of
+  `fetch`, `stored` or `upload` (MCP `fetch` and `upload_source`: `extract`, `find`, `part`). The stored file is the
+  whole page either way, and its sha256 is the page's.
+
+**Several documents in one call.** `fetch_to_workspace` takes `documents` (up to 6 of `{url, save_as, find?}`) in place
+of `url` and `save_as`: they are downloaded side by side from your connection and each is answered as one fetch,
+numbered in the order asked; one that fails says why in its place. The hosted tools do the same on the platform's
+side: `fetch_many` (`POST .../fetch {"documents": [...]}`, also `.../stored`), each document counted as one fetch.
+
+**A big or slow download.** The hosted `fetch` with `background: true` answers at once with a handle and gives the
+download 120 s instead of 20 (a large STEP file, a slow site); at most 4 run at once in a workspace. Go on working,
+read the outcome with `fetch_status` (`GET .../fetches?wait_s=`, at most 50 s), and cite the document only once it
+has arrived.
+
+A platform that does not know one of these arguments yet ignores it and answers as it always did.
 
 This repository ships two miners:
 
