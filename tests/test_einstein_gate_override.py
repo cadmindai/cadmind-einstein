@@ -202,6 +202,21 @@ class TestWithoutDelivery(_OverrideRig):
         self.desk.override("other", REASON)
         self.assertEqual(self.step()["other"]["state"], "refused")
 
+    def test_a_verification_failing_on_the_platforms_side_is_asked_again_then_given_up(
+        self,
+    ) -> None:
+        self.failed_job()
+        self.answers["verify"] = [{"state": "error", "why": "Watt unreachable"}, VERIFIED]
+        self.desk.override("a1b2c3d4e5f6", REASON)
+        rec = self.step()["a1b2c3d4e5f6"]
+        self.assertEqual((rec["state"], rec["tries"]), ("verify", 1))
+        self.assertEqual(self.step()["a1b2c3d4e5f6"]["state"], "judging")
+        self.failed_job("other", B)
+        self.answers["verify"] = [{"state": "error", "why": "Watt unreachable"}]
+        self.desk.override("other", REASON)
+        rec = self.run_to("other", "refused", steps=8)
+        self.assertIn("Watt unreachable", rec["why"])
+
     def test_a_vote_the_reviewer_dropped_ends_it_refused(self) -> None:
         self.failed_job()
         self.answers["verify"] = [VERIFIED]

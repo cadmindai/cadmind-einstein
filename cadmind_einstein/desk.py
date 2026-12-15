@@ -372,6 +372,9 @@ OVERRIDE_POLL_S = 60.0
 """how often an override's verification or vote is looked at again"""
 OVERRIDE_RETRY_MAX_S = 1800.0
 """the longest wait before a platform call of an override is made again (our side: retried)"""
+OVERRIDE_TRIES = 6
+"""how many verifications that failed on the platform's side an override asks before it ends
+refused"""
 OVERRIDE_REFUSALS = (400, 403, 404, 409, 410, 422)
 """the platform's answers to an override call that are about the job, final: the override ends"""
 """an operator's reason for a refusal or a revocation, at most (characters)"""
@@ -3818,6 +3821,14 @@ class Desk:
         state = str(got.get("state") or "")
         if state == "refused":
             self._override_end(job_id, "refused", str(got.get("why") or "the version did not hold"))
+            return
+        if state == "error":
+            # the platform's side failed on the way (Watt unreachable, a run past its time):
+            # asked again later (each ask verifies again from the start), given up after a few
+            if int(rec.get("tries") or 0) + 1 >= OVERRIDE_TRIES:
+                self._override_end(job_id, "refused", f"the platform: {got.get('why') or 'error'}")
+            else:
+                self._override_later(job_id, f"the platform: {got.get('why') or 'error'}")
             return
         if state != "verified":
             self._override_later(job_id, f"the platform: {state or 'no state'}", count=False)
