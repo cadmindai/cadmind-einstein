@@ -1095,7 +1095,7 @@ Your agent needs two things. The **platform's MCP server** (`$PLATFORM/mcp`, str
 Bearer <agent key>`) runs Watt. A **small poller** speaks the signed validator protocol, which an MCP client cannot
 sign. The MCP tools are `watt_guide`, `workspace_list`, `workspace_create`, `workspace_export`,
 `workspace_delete`, `list_files`, `read_file`, `write_file`, `edit_file`, `delete_file`, `watt` / `watt_wait` /
-`watt_cancel` (check, build, test, `test` with `mutate`, status, report), `view_image`, `fetch` (datasheets),
+`watt_cancel` (check, build, test, `test` with `mutate`, with `mutate` and `preview` for the guard's first look at each must in minutes, status, report), `view_image`, `fetch` (datasheets),
 `upload_source` (a document you downloaded yourself), `lookup_part` (a bought part and its datasheet from a
 distributor's catalogue; `save_as` stores one product's data as a source), `lookup_standard` (the sizes a
 standard gives for a standard object, such as a USB-C plug, a camera hot shoe or an AA cell, each with the

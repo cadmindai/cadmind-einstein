@@ -333,6 +333,13 @@ to what passes. Each control the device covers still \
 worked by a real fingertip, through its opening or a flexible cover; a flexible part grips by \
 interference (a press fit), not by play; fix the weakest points. Write the notes and your final \
 lines from the model's current values (re-read them), never from an earlier plan.
+Preview the guard as soon as the tests pass, and again before step 5: `watt` test with `mutate` \
+and `preview` (minutes, never recorded) names each must whose tests passed on its first mutants \
+("no kill yet": the mutants they missed) or whose mutants change nothing its tests read \
+("nothing reached"). Strengthen every must it lists in one pass (assert on the reading each \
+missed mutant moves), then preview once more: each change to a test starts the whole guard over. \
+While a guard runs, a must it says has "no kill yet" can be fixed the same way. If the `watt` \
+tool does not take `preview`, skip this.
 5. Last, when nothing is left to change (prices, notes, tests and the review's fixes all done: \
 any edit after it needs the whole guard again, many minutes), after a passing scoped guard \
 (mutate with several `only`, one run) covering every must requirement: ONE `report` with mutate \
