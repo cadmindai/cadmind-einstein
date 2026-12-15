@@ -73,8 +73,10 @@ operator ──override JOB──▶ validator ──verify──▶ platform: f
 ## States (the validator's record)
 
 `verify` → `judging` → (`deliver` →) `done`; or `refused` (verification refused, or the vote could
-not be made). A record in `done` without `deliver` takes a later `--deliver` (state `deliver`
-again). A record is never removed; asking again with other prices for a delivered job is refused.
+not be made), or `deliver-refused` (the pass is recorded; the platform refused the delivery, e.g. the
+price was not covered). A record in `done` without `deliver` takes a later `--deliver` (state
+`deliver` again), and one in `deliver-refused` takes another `--deliver` at the price asked then. A
+record is never removed; asking again at another price for a delivered job is refused.
 
 ## Transparency
 

@@ -3706,6 +3706,17 @@ class Desk:
         """Inside a mutation: an override asked again. The same ask answers its record; a delivery
         asked of an override that did not deliver is handed over now (or once it is recorded); a
         delivery asked again at another price is refused."""
+        if deliver and rec.get("state") == "deliver-refused":
+            # the platform refused the delivery (the price not covered, the job changed): asked
+            # again, at the price asked now
+            rec["charge"], rec["state"], rec["next_ms"], rec["tries"] = (
+                charge,
+                "deliver",
+                self.now_ms(),
+                0,
+            )
+            self._event("override", str(rec["job"]), step="deliver-asked", charge=charge)
+            return {**self._override_view(rec), "again": True}
         if deliver and rec.get("deliver") and charge != rec.get("charge"):
             raise DeskError(
                 f"this override's delivery was asked with --charge {rec.get('charge')}: a job is"

@@ -268,6 +268,12 @@ class TestWithDelivery(_OverrideRig):
         rec = self.run_to("a1b2c3d4e5f6", "deliver-refused")
         self.assertIn("override_not_verified", rec["why"])
         self.assertEqual(len(self.passes("a1b2c3d4e5f6")), 1)
+        # asked again (at another price, say): delivered then, the pass recorded once
+        self.answers["deliver"] = [{"state": "delivered", "charged": 0}]
+        out = self.desk.override("a1b2c3d4e5f6", REASON, deliver=True, charge="none")
+        self.assertEqual(out["state"], "deliver")
+        self.run_to("a1b2c3d4e5f6", "done")
+        self.assertEqual(len(self.passes("a1b2c3d4e5f6")), 1)
 
     def test_the_clients_verdict_decides_once_it_was_delivered(self) -> None:
         self.failed_job()
