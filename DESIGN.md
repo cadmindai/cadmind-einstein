@@ -228,6 +228,14 @@ validator: freeze on submit, fork, read Watt's verdict (the gate), copy check, s
   failed, not finished, suspensions, admission failures, strikes) are zeroed and the abuse policy's
   marks forgotten. Passes, deliveries, improvement tries, `assigned`, a current block and the key are
   never touched. The answer lists, per miner, what was voided and what each counter read before.
+- **The operator's gate override** (`POST /v1/operator/override {job, reason, deliver?, charge?}`,
+  `docs/GATE-OVERRIDE.md`): for one failed job whose builder did sound work and that failed the gate for the
+  network's reason (a Watt fault, a guard that could not finish in time). The platform builds the builder's last
+  version and runs its tests on today's Watt (only the guard is skipped; a failing build or test refuses it), the
+  normal vote judges it, and the job's gate failures (and its builder's timeout) are voided as `operator override:
+  <reason>` while a pass is recorded worth the judge's value of the version (`override` on the outcome, published
+  and recomputed). With `deliver` the platform then hands the version to the client, flagged as not passed by the
+  final gate, at the operator's explicit price. Refused for a job that passed; idempotent.
 - A `not-allowed` rejection always gets a second, independent opinion: one rejection never ends a job, otherwise
   "not allowed" would be the cheapest way to skip work.
 - A miner that deregisters mid-job, or is disabled for abuse, loses the job without a score, and that attempt does

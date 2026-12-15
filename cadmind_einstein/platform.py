@@ -556,6 +556,25 @@ class OperatorClient:
         )
         return dict(out) if isinstance(out, Mapping) else {}
 
+    def override(self, job: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        """The operator's gate override of ``job`` on the platform (docs/GATE-OVERRIDE.md), with the
+        queue key: ``{action: "verify", reason, hotkey}`` -- the builder's last version built and
+        tested on today's Watt, answered ``{state: verifying}`` while it runs, then ``{state:
+        verified, digest, commit, release, workspace, tests}`` or ``{state: refused, why}``; and
+        ``{action: "deliver", reason, charge, hotkey, digest}`` -- the verified version handed to
+        its client, flagged as not passed by the final gate, answered ``{state: delivered,
+        charged}``. Asked again, the same answer. 404 for a job that is not this validator's, 409
+        for one that cannot be overridden (it was delivered, it is not a failed round)."""
+        out = self._call(
+            "POST",
+            f"/api/engine/einstein/jobs/{quote(job, safe='')}/override",
+            dict(body),
+            base=self.queue,
+            role=QUEUE,
+            job=True,
+        )
+        return dict(out) if isinstance(out, Mapping) else {}
+
     def fetch_bundle(self, url: str, max_bytes: int) -> bytes:
         """A bundle's bytes from its signed link (no credential is sent: the link is the
         authority). Only a link on the platform's own origin is fetched."""

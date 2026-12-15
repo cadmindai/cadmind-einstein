@@ -754,6 +754,7 @@ def main(argv: list[str] | None = None) -> int:
             judge_version=a.judge,
         )
         desk.on_delivered = reviewer.enqueue
+        desk.reviewer = reviewer  # an operator's gate override is judged by it
         desk.judge = reviewer.judge
         desk.improvement_book.reviewer = reviewer  # the improvement lane's filter
         _log(

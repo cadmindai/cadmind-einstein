@@ -84,8 +84,11 @@ weights and failure counts); ``POST /v1/operator/clear {hotkeys, reason,
 before_ms?, kinds?}`` (miners' failures the network caused: their client-lane gate failures,
 timeouts and rejections -- ``kinds``; a copy verdict only by name -- ended before ``before_ms``
 made void, their failure counters zeroed and their abuse marks forgotten; passes, improvement
-tries and ``assigned`` untouched: ``Desk.clear``). Jobs are not posted here:
-the validator CLAIMS them from the platform's queue when it has a free admitted miner
+tries and ``assigned`` untouched: ``Desk.clear``); ``POST /v1/operator/override {job, reason,
+deliver?, charge?}`` (the gate override of one failed job, docs/GATE-OVERRIDE.md: its builder's
+last version verified on today's Watt, judged, recorded as a pass worth the judge's value and,
+with ``deliver``, handed to its client at the price ``charge``: ``Desk.override``). Jobs are not
+posted here: the validator CLAIMS them from the platform's queue when it has a free admitted miner
 (``platform.claim``).
 
 Public (no auth): ``GET /v1/reports`` (every hourly report's name and SHA-256, and the block its
@@ -154,6 +157,7 @@ BEARER = (
     "/v1/operator/release",
     "/v1/operator/void",
     "/v1/operator/clear",
+    "/v1/operator/override",
 )
 """POST routes for the platform and the operator"""
 PRACTICE_RETIRED = {
@@ -829,6 +833,19 @@ def serve(
                             str(body.get("job") or ""),
                             str(body.get("reason") or ""),
                             str(body.get("kind") or "reject"),
+                        ),
+                    )
+                elif self.path == "/v1/operator/override":
+                    deliver, charge = body.get("deliver", False), body.get("charge", "none")
+                    if not isinstance(deliver, bool) or not isinstance(charge, str):
+                        raise DeskError("deliver is true or false; charge is none or meter")
+                    self._send(
+                        200,
+                        desk.override(
+                            str(body.get("job") or ""),
+                            str(body.get("reason") or ""),
+                            deliver=deliver,
+                            charge=charge,
                         ),
                     )
                 elif self.path == "/v1/operator/clear":

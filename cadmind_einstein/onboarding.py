@@ -10,6 +10,7 @@
     cadmind-einstein-operator ... lanes-open on|off|status
     cadmind-einstein-operator ... weight-ramp [--days N] [--end] [--restart]
     cadmind-einstein-operator ... void JOB [JOB ...] --reason "WHY" [--kind reject|copy|gate]
+    cadmind-einstein-operator ... override JOB --reason "WHY" [--deliver [--charge none|meter]]
 
 ``pending`` lists the key requests (hotkey, coldkey, first and last ask, client address, the miner's
 note, its place on the waitlist); ``approve`` lets the hotkey's next ``agent_key`` call take its own
@@ -30,7 +31,13 @@ count for nothing (out of the miners' records, weights and rejection counts: a d
 right);
 ``--kind copy`` their copy verdicts instead, ``--kind gate`` their gate failures (a failure the
 platform caused, not the miner: one job at a time, where the route's ``clear`` takes a miner's
-whole record). An
+whole record); ``override`` is the gate override of ONE failed job whose builder did sound work
+(docs/GATE-OVERRIDE.md): the builder's last version is built and tested on today's Watt by the
+platform, judged by the normal vote and recorded as a pass worth the judge's value, its gate
+failures void; ``--deliver`` then hands it to the client, flagged as not passed by the final gate,
+at the price ``--charge`` (``none``, the default, or ``meter``: what the job's own meters had taken
+before they were refunded). It runs in the background: the same command asked again says where it
+stands. An
 approved miner still passes the entry test once before any job or weight, while the lanes are
 closed. The token file (the validator's ``--token-file``, mode 0600) is read, never printed.
 """
@@ -129,6 +136,23 @@ def parser() -> argparse.ArgumentParser:
             "(a failure the platform caused)"
         ),
     )
+    p = sub.add_parser(
+        "override",
+        help="record one failed job as a pass, judged; --deliver hands it to the client, flagged",
+    )
+    p.add_argument("job", help="the job id")
+    p.add_argument("--reason", required=True, help="why: published with the override")
+    p.add_argument(
+        "--deliver",
+        action="store_true",
+        help="hand the verified version to the client, flagged as not passed by the final gate",
+    )
+    p.add_argument(
+        "--charge",
+        choices=("none", "meter"),
+        default="none",
+        help="the delivery's price: nothing (default) or what the job's meters had taken",
+    )
     p = sub.add_parser("launch-equal", help="the launch rule: on, off, or its status")
     p.add_argument("switch", choices=("on", "off", "status"))
     p = sub.add_parser(
@@ -203,6 +227,16 @@ def main(argv: list[str] | None = None) -> int:
             else [
                 {"job": j, "status": c, "answer": o} for j, (c, o) in zip(jobs, rows, strict=True)
             ]
+        )
+    elif a.command == "override":
+        if a.charge != "none" and not a.deliver:
+            raise SystemExit("--charge is the price of a delivery: add --deliver")
+        code, out = call(
+            a.validator,
+            token,
+            "POST",
+            "/v1/operator/override",
+            {"job": a.job, "reason": a.reason, "deliver": a.deliver, "charge": a.charge},
         )
     elif a.command == "approve":
         code, out = call(a.validator, token, "POST", "/v1/operator/approve", {"hotkey": a.hotkey})

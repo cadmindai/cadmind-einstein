@@ -29,6 +29,13 @@ platform may still send is ignored).
 **Only a delivery has points.** An outcome scores as a delivery only when it is one (``kind``
 ``pass``): whatever its other facts say, any other kind scores 0.
 
+**An operator's gate override** (docs/GATE-OVERRIDE.md): a pass the subnet owner recorded over a
+gate failure the network caused (a Watt fault, a guard that could not finish in time), after the
+builder's last version was built and tested on today's Watt and judged by the validators' normal
+judge. While its client has said nothing it is worth the judge's value of that version
+(:data:`OVERRIDE_VALUES` of the 0-3 score its ``override`` carries) instead of 0.5; a client's
+verdict then decides it as on any delivery. Its row publishes the reason and the judge's facts.
+
 An attempt that does not deliver -- failed the gate, timed out, handed back (rejected), a copy, a
 delivery the platform refused for what the builder did -- scores **0**, at once.
 
@@ -171,6 +178,10 @@ POINTS: dict[str, tuple[float, float]] = {
     "improvement_repeat_miss": (0.0, 0.25),
     "void": (0.0, 0.0),
 }
+OVERRIDE_VALUES: dict[int, float] = {0: 0.0, 1: 0.3, 2: 0.65, 3: 1.0}
+"""an operator's gate override (:attr:`JobOutcome.override`): the judge's 0-3 score -> the pass's
+rating and weight points while its client has said nothing (the judge's ``V_MAP``; the override
+event of :func:`_points`)"""
 SIZE: dict[str, Any] = {
     "ref": 8.0,
     "exponent": 0.8,
@@ -201,7 +212,9 @@ quality refund), ``failed`` (an attempt that did not deliver). Improvement: ``im
 second and last are left out of the rating, :data:`HONEST_MISSES`), ``improvement_repeat_miss``
 (an honest miss on a device the same hotkey had already tried: 0.25 weight points, still left out
 of the rating -- being served a device again is the network's choice, not the miner's;
-:attr:`JobOutcome.repeat`). ``void``: not counted as a job at all."""
+:attr:`JobOutcome.repeat`). ``void``: not counted as a job at all. ``override`` (a pass the
+operator recorded over a gate failure, its client silent) is not in this table: its points are
+:data:`OVERRIDE_VALUES` of the judge's score it carries."""
 LANES = ("production", "improvement")
 OFFER_SIGNALS = ("accepted", "try_again", "not_interested", "withdrawn")
 """a client's (or the platform's) answer to an improvement offer: the first one is final"""
@@ -254,6 +267,14 @@ class JobOutcome:
     """a calibration brief's key (the claim's ``calibration`` set and id; '' on any other job):
     its builds share one size. Kept in the validator's store and never published, as the miners
     never learn which jobs are calibration ones"""
+    override: dict[str, Any] = field(default_factory=dict)
+    """a pass the operator recorded over a gate failure the network caused (docs/GATE-OVERRIDE.md;
+    {} on any other outcome): ``{reason, score, value, judge, digest, commit, release, deliver,
+    at_ms}`` -- the operator's reason, the judge's 0-3 score of the verified version and its value
+    (:data:`OVERRIDE_VALUES`), the judge's digest, the version (its digest and the commit it was
+    handed over at), the Watt release it was built and tested on, and whether its client was given
+    it. Published with the outcome: while its client has said nothing its points are the judge's
+    value, recomputed from ``score``"""
     void: str = ""
     """why this outcome counts for nothing ('' while it counts): a confirmed decline's rejection
     (``declined``) or the operator's (``operator: ...``). It stays in the reports, scored 0, and
@@ -343,18 +364,31 @@ def _points(
         verdict = "approved" if got == APPROVED else "disapproved"
         event = "delivered" if by == "none" else verdict
         parts = {"signal": by}
+        if by == "none" and o.override:
+            event = "override"
+            parts["override"] = override_value(o.override)
     else:
         event, parts = "failed", {"failed": o.kind or "failed"}
     if is_void:
         event = "void"
         parts["void"] = o.void
-    r, w = POINTS[event]
+    r, w = (parts["override"],) * 2 if event == "override" else POINTS[event]
     if o.lane == "production" and o.passed and not is_void and o.size != 1.0:
         # pay scales with the size; the rating points (and the router's record) do not
         w = round(w * float(o.size), 6)
         parts["size"] = float(o.size)
     parts["event"] = event
     return r, w, event, parts
+
+
+def override_value(override: Mapping[str, Any]) -> float:
+    """The points of an operator's override pass while its client is silent: :data:`OVERRIDE_VALUES`
+    of the judge's score it carries (0 for a score that is not 0-3: never more than the judge
+    gave)."""
+    score_ = override.get("score")
+    if isinstance(score_, bool) or not isinstance(score_, int):
+        return 0.0
+    return OVERRIDE_VALUES.get(score_, 0.0)
 
 
 def size_of(s: float | None, rule: Mapping[str, Any] = SIZE) -> float:
@@ -598,6 +632,7 @@ CONSTANTS = {
         "uncounted_improvement_failures": list(HONEST_MISSES),
     },
     "router": {"trial_every": TRIAL_EVERY, "record_jobs": RECORD_JOBS},
+    "override": {str(k): v for k, v in OVERRIDE_VALUES.items()},
 }
 """the rule's numbers, published in every report"""
 
@@ -1024,14 +1059,17 @@ class Ledger:
         kinds: Iterable[str] = ("reject",),
         *,
         at_ms: int = 0,
+        hotkey: str = "",
     ) -> list[JobOutcome]:
         """Mark every outcome of ``job`` of these ``kinds`` void (``reason``), saved with it and
         with when (``at_ms``: now when 0); answers the ones newly voided (an outcome already void
-        keeps its first reason)."""
+        keeps its first reason). ``hotkey``: that miner's outcomes only."""
         kinds = frozenset(kinds)
         with self._lock:
             out = []
             for o in self.jobs.values():
+                if hotkey and o.hotkey != hotkey:
+                    continue
                 if o.job == job and o.kind in kinds and not o.void:
                     o.void = reason
                     o.void_ms = int(at_ms) or int(time.time() * 1000)
@@ -1399,6 +1437,7 @@ def outcome_of(row: Mapping[str, Any]) -> JobOutcome:
     o.size = float(o.size)
     o.size_counts = dict(o.size_counts) if isinstance(o.size_counts, Mapping) else {}
     o.size_basis = dict(o.size_basis) if isinstance(o.size_basis, Mapping) else {}
+    o.override = dict(o.override) if isinstance(o.override, Mapping) else {}
     return o
 
 

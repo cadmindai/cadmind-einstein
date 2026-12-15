@@ -362,6 +362,18 @@ VOID_KINDS = ("reject", "copy", "gate")
 """what :meth:`Desk.void` voids of one named job: its rejections, its copy verdicts, or its gate
 failures (a failure the platform caused, voided job by job)"""
 CLEAR_MAX_HOTKEYS = 64
+OVERRIDE_CHARGES = ("none", "meter")
+"""the price of an operator's override delivery (docs/GATE-OVERRIDE.md): nothing, or what the job's
+own meters had taken before they were refunded"""
+OVERRIDE_OPEN = ("verify", "judging", "deliver")
+"""an override's states the desk still works on; ``done``, ``refused`` and ``deliver-refused`` are
+its ends"""
+OVERRIDE_POLL_S = 60.0
+"""how often an override's verification or vote is looked at again"""
+OVERRIDE_RETRY_MAX_S = 1800.0
+"""the longest wait before a platform call of an override is made again (our side: retried)"""
+OVERRIDE_REFUSALS = (400, 403, 404, 409, 410, 422)
+"""the platform's answers to an override call that are about the job, final: the override ends"""
 """an operator's reason for a refusal or a revocation, at most (characters)"""
 PENDING_MESSAGE = (
     "Your request to mine with your agent key is on the waitlist for the subnet team's approval "
@@ -653,6 +665,7 @@ class Platform(Protocol):
     def complete(self, job: str, result: dict[str, Any]) -> Any: ...
     # improvement jobs (:mod:`.improvement`)
     def improvement_next(self, hotkey: str) -> dict[str, Any]: ...
+    def override(self, job: str, body: Mapping[str, Any]) -> dict[str, Any]: ...
     def grant_improvement(self, hotkey: str, try_id: str) -> tuple[str, str]: ...
 
 
@@ -1097,6 +1110,12 @@ class Desk:
         self._said_at: dict[str, int] = {}
         """per throttled log line, when it was last said"""
         self.on_delivered = on_delivered
+        self.reviewer: Any = None
+        """the reviewer (:class:`.votes.Reviewer`), set by the daemon when the validator votes: an
+        operator's gate override is judged by it (:meth:`override`)"""
+        self.overrides: dict[str, dict[str, Any]] = {}
+        """job -> the operator's gate override of it (:meth:`override`; persisted, never removed)"""
+        self._overriding: set[str] = set()
         self.archive = archive
         """the calibration archive (:class:`.archive.Archive`): each job's row as it ended and as
         the store lets it go; None keeps none"""
@@ -1336,6 +1355,8 @@ class Desk:
             yield "miner", m.hotkey, row
         for r in self.approvals.values():
             yield "approval", r.hotkey, asdict(r)
+        for k, rec in self.overrides.items():
+            yield "override", k, rec
         yield (
             "meta",
             "desk",
@@ -1416,6 +1437,9 @@ class Desk:
         for k, row in self.store.items("approval").items():
             self.approvals[k] = KeyRequest(**row)
             self._saved[("approval", k)] = json.dumps(row, sort_keys=True)
+        for k, row in self.store.items("override").items():
+            self.overrides[k] = dict(row)
+            self._saved[("override", k)] = json.dumps(row, sort_keys=True)
         meta = self.store.get("meta", "desk") or {}
         self.assigned = dict(meta.get("assigned") or {})
         self.rejected = dict(meta.get("rejected") or {})
@@ -3603,6 +3627,343 @@ class Desk:
         self._event("excluded", job_id, release=rel, voided=len(done), hotkeys=hks)
         return {"job": job_id, "excluded": True, "voided": len(done)}
 
+    # -- the operator's gate override (docs/GATE-OVERRIDE.md) --------------------------------------
+
+    def override(
+        self, job_id: str, reason: str, *, deliver: bool = False, charge: str = "none"
+    ) -> dict[str, Any]:
+        """The operator's gate override of a client job its builder did sound work on and that
+        failed the gate for a reason on the network's side (docs/GATE-OVERRIDE.md): its builder's
+        last version is verified on today's Watt by the platform (built and tested; only the guard
+        is skipped), judged by the normal vote, and recorded as a pass worth the judge's value;
+        with ``deliver`` the platform then hands it to the client, flagged, at the price ``charge``
+        (``none`` or ``meter``). The work goes on in the background (:meth:`_override_step`); this
+        answers the override's record.
+
+        Refused: no reason; a charge without a delivery; a job with a pass in the record (409
+        ``already_passed``); a job still open here (409); no gate or timeout failure of a client
+        round its builder accepted (404); a validator that runs no judge (409 ``no_judge``).
+        Asked again, it answers the same record (idempotent); a later ``deliver`` on an override
+        that did not deliver hands it over then, and asking a delivered one again at another price
+        is refused (409)."""
+        why = _clean(reason, REASON_MAX)
+        if not why:
+            raise DeskError("an override says why, for the record")
+        charge = str(charge or "none")
+        if charge not in OVERRIDE_CHARGES:
+            raise DeskError("charge is none or meter")
+        if charge != "none" and not deliver:
+            raise DeskError("a price is for a delivery: add --deliver, or --charge none")
+        job_id = str(job_id or "")
+        if not job_id:
+            raise DeskError("an override names the job")
+        with self._mut():
+            rec = self.overrides.get(job_id)
+            if rec is not None:
+                return self._override_again(rec, deliver=deliver, charge=charge)
+            if self.reviewer is None or not getattr(self.reviewer, "active", False):
+                raise DeskError(
+                    "this validator runs no judge (--votes off): an override is judged",
+                    409,
+                    "no_judge",
+                )
+            open_job = self.jobs.get(job_id)
+            if open_job is not None and open_job.state != "done":
+                raise DeskError("that job is still open here: nothing to override yet", 409)
+            mine = [o for o in self.ledger.outcomes if o.job == job_id]
+            if any(o.kind == "pass" for o in mine):
+                raise DeskError("that job passed: nothing to override", 409, "already_passed")
+            failed = [
+                o
+                for o in mine
+                if o.kind in ("gate", "timeout") and o.lane == "production" and o.accepted
+            ]
+            if not failed:
+                raise DeskError("no gate failure of that job's builder in the record", 404)
+            builder = str(open_job.result.get("hotkey") or "") if open_job is not None else ""
+            if not any(o.hotkey == builder for o in failed):
+                builder = max(failed, key=lambda o: o.ended_ms).hotkey
+            now = self.now_ms()
+            rec = {
+                "job": job_id,
+                "hotkey": builder,
+                "reason": why,
+                "deliver": bool(deliver),
+                "charge": charge,
+                "state": "verify",
+                "asked_ms": now,
+                "next_ms": now,
+                "tries": 0,
+                "why": "",
+            }
+            self.overrides[job_id] = rec
+            out = self._override_view(rec)
+        self._event("override", job_id, step="asked", hotkey=builder, deliver=bool(deliver))
+        self.log(f"job {job_id}: gate override asked by the operator ({builder}): {why}")
+        return out
+
+    def _override_again(self, rec: dict[str, Any], *, deliver: bool, charge: str) -> dict[str, Any]:
+        """Inside a mutation: an override asked again. The same ask answers its record; a delivery
+        asked of an override that did not deliver is handed over now (or once it is recorded); a
+        delivery asked again at another price is refused."""
+        if deliver and rec.get("deliver") and charge != rec.get("charge"):
+            raise DeskError(
+                f"this override's delivery was asked with --charge {rec.get('charge')}: a job is"
+                " priced once",
+                409,
+            )
+        if deliver and not rec.get("deliver"):
+            rec["deliver"], rec["charge"] = True, charge
+            if rec.get("state") == "done":
+                rec["state"], rec["next_ms"], rec["tries"] = "deliver", self.now_ms(), 0
+            self._event("override", str(rec["job"]), step="deliver-asked", charge=charge)
+        return {**self._override_view(rec), "again": True}
+
+    @staticmethod
+    def _override_view(rec: Mapping[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in rec.items() if k not in ("next_ms", "tries")}
+
+    def overrides_view(self) -> list[dict[str, Any]]:
+        """Every override's record, newest first (the operator's read)."""
+        with self._lock:
+            rows = [self._override_view(r) for r in self.overrides.values()]
+        return sorted(rows, key=lambda r: -int(r.get("asked_ms") or 0))
+
+    def _spawn_overrides(self, now: int) -> None:
+        """Work the overrides that are due, each in the pool, one at a time per job."""
+        with self._lock:
+            due = [
+                k
+                for k, r in self.overrides.items()
+                if r.get("state") in OVERRIDE_OPEN
+                and int(r.get("next_ms") or 0) <= now
+                and k not in self._overriding
+            ]
+            self._overriding.update(due)
+        for k in due:
+            self._spawn(self._override_step, k)
+
+    def _override_step(self, job_id: str) -> None:
+        try:
+            with self._lock:
+                rec = self.overrides.get(job_id)
+                state = str(rec.get("state") or "") if rec is not None else ""
+            if state == "verify":
+                self._override_verify(job_id)
+            elif state == "judging":
+                self._override_judged(job_id)
+            elif state == "deliver":
+                self._override_deliver(job_id)
+        finally:
+            with self._lock:
+                self._overriding.discard(job_id)
+
+    def _override_later(self, job_id: str, why: str, *, count: bool = True) -> None:
+        """An override step to take again later: polled at once again when nothing failed
+        (``count`` False), else backed off."""
+        with self._mut():
+            rec = self.overrides[job_id]
+            if count:
+                rec["tries"] = int(rec.get("tries") or 0) + 1
+            wait = (
+                min(OVERRIDE_RETRY_MAX_S, OVERRIDE_POLL_S * 2 ** max(0, int(rec["tries"]) - 1))
+                if count
+                else OVERRIDE_POLL_S
+            )
+            rec["next_ms"] = self.now_ms() + int(wait * 1000)
+            rec["why"] = why[:300]
+
+    def _override_end(self, job_id: str, state: str, why: str) -> None:
+        with self._mut():
+            rec = self.overrides[job_id]
+            rec["state"], rec["why"], rec["ended_ms"] = state, why[:500], self.now_ms()
+        self._event("override", job_id, step=state, why=why[:200])
+        self.log(f"ALERT: job {job_id}: gate override {state}: {why[:300]}")
+
+    def _override_call(self, job_id: str, body: Mapping[str, Any]) -> dict[str, Any] | None:
+        """One call of the platform's override route; None after a failure handled here (the
+        override is refused on a final answer about the job, else taken again later)."""
+        try:
+            return dict(self.platform.override(job_id, body))
+        except PlatformError as e:
+            final = e.status in OVERRIDE_REFUSALS and not e.ours
+            if final:
+                end = "deliver-refused" if body.get("action") == "deliver" else "refused"
+                self._override_end(job_id, end, f"the platform refused: {e.status} {e.code} {e}")
+            else:
+                self._override_later(job_id, f"the platform: {e.status} {e.code} {e}")
+            return None
+
+    def _override_verify(self, job_id: str) -> None:
+        """The platform verifies the builder's last version on today's Watt (a build and its tests;
+        only the guard is skipped): ``verifying`` while it runs, then ``verified`` with the
+        version's facts -- queued for the normal vote -- or ``refused``."""
+        rec = self.overrides[job_id]
+        got = self._override_call(
+            job_id, {"action": "verify", "reason": rec["reason"], "hotkey": rec["hotkey"]}
+        )
+        if got is None:
+            return
+        state = str(got.get("state") or "")
+        if state == "refused":
+            self._override_end(job_id, "refused", str(got.get("why") or "the version did not hold"))
+            return
+        if state != "verified":
+            self._override_later(job_id, f"the platform: {state or 'no state'}", count=False)
+            return
+        version = {k: str(got.get(k) or "") for k in ("digest", "commit", "release", "workspace")}
+        if not version["digest"]:
+            self._override_later(job_id, "the platform named no digest of the verified version")
+            return
+        with self._mut():
+            rec = self.overrides[job_id]
+            rec.update(version)
+            rec["tests"] = got.get("tests")
+            rec["state"], rec["next_ms"], rec["tries"], rec["why"] = "judging", self.now_ms(), 0, ""
+        self.reviewer.enqueue(job_id, rec["hotkey"])
+        self._event(
+            "override",
+            job_id,
+            step="verified",
+            digest=version["digest"],
+            release=version["release"],
+        )
+
+    def _override_judged(self, job_id: str) -> None:
+        """The vote on the verified version: recorded as a pass worth its value (:meth:`_override_
+        record`); a vote that cannot be made (the reviewer dropped it) ends the override
+        ``refused``."""
+        from .votes import vote_out  # noqa: PLC0415 -- votes imports this module
+
+        votes = sorted(self.reviewer.votes_of(job_id), key=lambda v: int(v.get("at_ms") or 0))
+        out = vote_out(votes[-1]) if votes else None
+        if out is None:
+            row = self.reviewer.kv.get("review", job_id) or {}
+            if row.get("state") in ("failed", "expired"):
+                self._override_end(
+                    job_id, "refused", f"the judge could not vote: {row.get('why') or row['state']}"
+                )
+            else:
+                self._override_later(job_id, "waiting for the vote", count=False)
+            return
+        self._override_record(job_id, votes[-1], out)
+
+    def _override_record(
+        self, job_id: str, vote: Mapping[str, Any], out: Mapping[str, Any]
+    ) -> None:
+        """In one mutation: the job's gate failures void (as ``void --kind gate``) and its
+        builder's timeout failure, each ``operator override: <reason>``, out of the records,
+        weights and failure counts; a pass for the builder, worth the judge's value
+        (:attr:`.scoring.JobOutcome.override`), published with the override's facts."""
+        with self._mut():
+            rec = self.overrides[job_id]
+            hk = str(rec["hotkey"])
+            if any(o.job == job_id and o.kind == "pass" for o in self.ledger.outcomes):
+                passed = True
+            else:
+                passed = False
+                now = self.now_ms()
+                why = f"operator override: {rec['reason']}"
+                failed = [
+                    o
+                    for o in self.ledger.outcomes
+                    if o.job == job_id and o.hotkey == hk and o.kind in ("gate", "timeout")
+                ]
+                base = max(failed, key=lambda o: o.ended_ms) if failed else None
+                voided = [
+                    *self._void_gates(job_id, why, now),
+                    *self.ledger.void(job_id, why, ("timeout",), at_ms=now, hotkey=hk),
+                ]
+                facts = {
+                    "reason": rec["reason"],
+                    "score": int(out["score"]),
+                    "value": float(out["value"]),
+                    "judge": str(vote.get("judge") or ""),
+                    "judge_version": str(vote.get("judge_version") or ""),
+                    "digest": str(rec.get("digest") or ""),
+                    "commit": str(rec.get("commit") or ""),
+                    "release": str(rec.get("release") or ""),
+                    "deliver": bool(rec.get("deliver")),
+                    "at_ms": now,
+                }
+                o = JobOutcome(
+                    job=job_id,
+                    hotkey=hk,
+                    ended_ms=now,
+                    accepted=True,
+                    on_time=base.on_time if base is not None else True,
+                    deliverable=True,
+                    stage="override",
+                    wall_s=base.wall_s if base is not None else 0.0,
+                    kind="pass",
+                    override=facts,
+                )
+                points = self.ledger.add(o)
+                self.delivered[hk] = self.delivered.get(hk, 0) + 1
+                left = max(0, self.not_finished.get(hk, 0) - 1)
+                if left:
+                    self.not_finished[hk] = left
+                else:
+                    self.not_finished.pop(hk, None)
+                rec["score"], rec["value"], rec["points"] = facts["score"], facts["value"], points
+                rec["voided"] = len(voided)
+                rec["recorded_ms"] = now
+            if passed:
+                rec["state"], rec["why"] = "refused", "the job passed meanwhile: nothing recorded"
+            else:
+                rec["state"] = "deliver" if rec.get("deliver") else "done"
+                rec["why"], rec["tries"] = "", 0
+            rec["next_ms"] = self.now_ms()
+        if passed:
+            self._override_end(job_id, "refused", rec["why"])
+            return
+        self._event(
+            "override",
+            job_id,
+            step="recorded",
+            hotkey=hk,
+            score=rec["score"],
+            points=rec["points"],
+            voided=rec["voided"],
+        )
+        self.log(
+            f"job {job_id}: gate override recorded for {hk}: judged {rec['score']}/3, "
+            f"{rec['points']:g} points: {rec['reason']}"
+        )
+
+    def _override_deliver(self, job_id: str) -> None:
+        """The platform hands the verified version to the client, flagged, at the override's
+        price; ``done`` once it says ``delivered``."""
+        rec = self.overrides[job_id]
+        got = self._override_call(
+            job_id,
+            {
+                "action": "deliver",
+                "reason": rec["reason"],
+                "charge": rec["charge"],
+                "hotkey": rec["hotkey"],
+                "digest": rec.get("digest") or "",
+            },
+        )
+        if got is None:
+            return
+        if str(got.get("state") or "") != "delivered":
+            self._override_later(job_id, f"the platform: {got.get('state') or 'no state'}")
+            return
+        with self._mut():
+            rec = self.overrides[job_id]
+            rec["state"], rec["why"], rec["delivered_ms"] = "done", "", self.now_ms()
+            rec["charged"] = int(got.get("charged") or 0)
+            o = next(
+                (x for x in self.ledger.outcomes if x.job == job_id and x.passed and x.override),
+                None,
+            )
+            if o is not None and not o.override.get("deliver"):
+                o.override["deliver"] = True
+                self.ledger.add(o)
+        self._event("override", job_id, step="delivered", charged=rec["charged"])
+        self.log(f"job {job_id}: gate override delivered to its client ({rec['charged']} credits)")
+
     def versions(self, job: Job) -> dict[str, Any]:  # noqa: ARG002 -- one deadline for every job
         """What the validator knows of the versions a job was run and judged under, as
         its result names them: this einstein, the job's deadline and the gate
@@ -4094,6 +4455,7 @@ class Desk:
             self._start_judge(job, a)
         for job, m in plan:
             self._spawn(self._assign, job, m)
+        self._spawn_overrides(now)
         self._spawn_flush()
         with self._lock:
             revoke = bool(self._revoke)

@@ -7,6 +7,21 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The operator's gate override** (`cadmind-einstein-operator override JOB --reason WHY [--deliver [--charge
+  none|meter]]`, `POST /v1/operator/override`; `docs/GATE-OVERRIDE.md`). For one failed job whose builder did sound
+  work and that failed the gate for a reason on the network's side:
+  - the platform builds the builder's last version and runs its tests on today's Watt; only the guard is skipped,
+    and a failing build or test refuses the override;
+  - the normal vote judges it, and a pass is recorded worth the judge's value of the version (0, 0.3, 0.65 or 1
+    for a score of 0-3) until its client gives a verdict;
+  - the job's gate failures, and its builder's timeout, are voided as `operator override: <reason>`;
+  - `--deliver` then hands the version to the client, flagged as not passed by the final gate, at the explicit
+    price `--charge` (`none` by default).
+  - Published: the pass's `override` (reason, score, value, judge, version, Watt release) and the voids are in
+    the hourly report, and `recompute` rebuilds the points from them (`constants.override`).
+
 ## [0.6.49] - 2026-12-13
 
 ### Changed

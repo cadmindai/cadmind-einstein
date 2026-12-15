@@ -470,6 +470,7 @@ Every answer on these routes is signed by the validator's hotkey (`X-Einstein-Va
 | `GET`/`POST /v1/operator/weight_ramp {days?, end?, restart?}` | the weight ramp from equal weights to the formula: `{days, from_ms, ended_ms, cohort, p, ramping, lanes_open}`; `days` sets its length (0 to 365), `end` ends it now, `restart` (`409` while the lanes are open) forgets it so the next opening starts a new one |
 | `POST /v1/operator/release {job, reason}` | take a client job back from the miner working it; nobody scored |
 | `POST /v1/operator/void {job, reason, kind?}` | every rejection of the job counts for nothing: out of the records, weights and rejection counts; `kind` `copy` voids its copy verdicts, `gate` its gate failures (a failure the platform caused); `cadmind-einstein-operator void JOB [JOB ...] --kind gate --reason WHY` |
+| `POST /v1/operator/override {job, reason, deliver?, charge?}` | the gate override of one failed job (`docs/GATE-OVERRIDE.md`): its builder's last version built and tested on today's Watt by the platform, judged by the normal vote, recorded as a pass worth the judge's value (its gate failures void, published); `deliver` hands it to the client flagged as not passed by the final gate, at the price `charge` (`none` or `meter`); idempotent, refused for a job that passed; `cadmind-einstein-operator override JOB --reason WHY [--deliver [--charge none\|meter]]` |
 
 ### Public routes (no auth)
 
