@@ -24,7 +24,7 @@ Two more tools only read: ``time_left()`` (the job's deadline, from the file the
 ``research_sources(workspace)`` (the workspace's stored sources with the number of values citing
 each, the stored files no source declares and the sizes of the client's things that are
 estimates, read from the workspace's export with the same agent key:
-:func:`.final_pass.sources_of`).
+:func:`.research.sources_of`).
 
     python -m cadmind_einstein.fetch_mcp --platform https://cadmind.ai --key-file STATE/agent.key
 
@@ -53,7 +53,7 @@ from pathlib import Path
 from typing import IO, Any
 from urllib.parse import quote, urljoin, urlsplit
 
-from . import __version__, final_pass
+from . import __version__, research
 
 SERVER_NAME = "cadmind-fetch"
 TOOL = "fetch_to_workspace"
@@ -62,7 +62,7 @@ TIME_TOOL = "time_left"
 (``--deadline-file``): a model cannot feel time pass, and one that guessed handed over an
 unfinished design with half its time left (2026-10-16)."""
 SOURCES_TOOL = "research_sources"
-"""The workspace's research as it stands (:func:`.final_pass.sources_of`): each stored source with
+"""The workspace's research as it stands (:func:`.research.sources_of`): each stored source with
 the number of values that cite it, the stored files no source declares, and the sizes of the
 client's things that are estimates -- so the builder reconciles what it researched with the spec
 before it builds (a builder's stored source or note often held the right fact while the design
@@ -599,8 +599,8 @@ class Server:
         if not isinstance(ws, str) or not ws or "/" in ws or "?" in ws:
             raise FetchError(f"{SOURCES_TOOL} takes workspace (the job's workspace id)")
         try:
-            data = final_pass.workspace_export(self.platform, self.key, quote(ws, safe=""))
-            return final_pass.sources_text(final_pass.sources_of(*final_pass.project_files(data)))
+            data = research.workspace_export(self.platform, self.key, quote(ws, safe=""))
+            return research.sources_text(research.sources_of(*research.project_files(data)))
         except (OSError, ValueError, zipfile.BadZipFile) as e:
             raise FetchError(f"the workspace could not be read: {type(e).__name__}") from None
 

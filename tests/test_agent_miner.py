@@ -1194,10 +1194,9 @@ class TestImprovementJob(unittest.TestCase):
     ) -> tuple[int, list[tuple[str, dict]], str]:
         """``agent_miner.main`` against a validator whose ``work`` answer is ``work()``; an
         accepted job is added to ``self.accepted``. ``rounds`` replaces the rounds after the
-        build (``start_final_pass``, ``start_self_review``, ``answers_round``,
+        build (``start_self_review``, ``answers_round``,
         ``deliverable_round``; by default none runs)."""
         stand = {
-            "start_final_pass": lambda *a, **k: None,
             "start_self_review": lambda *a, **k: None,
             "answers_round": lambda *a, **k: False,
             "deliverable_round": lambda *a, **k: 0,
@@ -1239,7 +1238,6 @@ class TestImprovementJob(unittest.TestCase):
             mock.patch.object(agent_miner, "own_key_id", lambda _p, _k: "k1"),
             mock.patch.object(agent_miner, "build", build),
             mock.patch.object(agent_miner, "corrector", lambda *a, **k: None),
-            mock.patch.object(agent_miner, "start_final_pass", stand["start_final_pass"]),
             mock.patch.object(agent_miner, "start_self_review", stand["start_self_review"]),
             mock.patch.object(agent_miner, "answers_round", stand["answers_round"]),
             mock.patch.object(agent_miner, "deliverable_round", stand["deliverable_round"]),

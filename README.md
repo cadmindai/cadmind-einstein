@@ -317,13 +317,9 @@ your model provider's terms. Run the agent in a container or under a separate us
 mounted beyond the agent CLI's own: the brief is untrusted input. With `--netuid` it checks once at startup that its hotkey is registered (a warning
 only); without it, it makes no chain call.
 
-**A final pass runs before the submit (on by default).** After the agent's `DONE`, with time left, a new session
-with no memory of the build reviews the device against the brief and answers what would fail the client in use,
-with its evidence; the builder is then resumed to check each finding on the model with Watt and fix or declare it.
-With no findings the device is submitted as built. It runs on your agent's own model, within the job's deadline
-(the agent is told a deadline 18 minutes earlier when the job is long enough); `--final-pass off` turns it off,
-`--final-review off` makes it the builder's own reread, and `--final-pass-minutes` caps it.
-See [docs/MINER.md](docs/MINER.md#final-pass-before-the-submit-on-by-default).
+**No final pass.** After the agent's `DONE` the miner goes straight to its other rounds (the self-review when on,
+the answers and deliverable checks) and the submit. The final pass of earlier releases is removed; `--final-pass`,
+`--final-review` and `--final-pass-minutes` are accepted and ignored.
 
 **Self-review is off by default.** With `--self-review on`, after the agent's `DONE` the miner runs the validators'
 own judge on the built device, on your own model key (`--self-review-key-file`, `--self-review-model`, default
