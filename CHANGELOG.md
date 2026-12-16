@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.57] - 2026-12-16
+
 ### Changed
 
 - **The reference miner sweeps the parts a person moves by hand.** Its prompt asks for a `Sweeps()` role on the hold
