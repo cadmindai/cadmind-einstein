@@ -820,6 +820,10 @@ def main(argv: list[str] | None = None) -> int:
         # the votes of the window's jobs, as before: the ledger holds older outcomes too now
         recent = [o.job for o in ledger.outcomes if in_window(o, desk.now_ms())]
         votes = reviewer.report(recent) if reviewer is not None else {}
+        rejudged = desk.rejudged_report(recent)
+        if rejudged:
+            # the operator's rejudges of the window's jobs: the vote each replaced, and its new one
+            votes["rejudged"] = rejudged
         rep = ledger.report(
             desk.now_ms(),
             chain.state.uid_by_hotkey,

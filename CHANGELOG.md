@@ -7,6 +7,20 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The operator's rejudge** (`cadmind-einstein-operator rejudge JOB [JOB ...] --reason WHY`,
+  `POST /v1/operator/rejudge {job, reason}`; `docs/REJUDGE.md`): the judge votes again on a delivered job whose vote
+  was made on wrong inputs (a review bundle the platform made wrong).
+  - the platform forgets the job's review bundle and audits the ask; the review is then taken again (`pending`,
+    tries 0, due now) and the new vote replaces the old one, here and on the platform;
+  - the review keeps its delivery's `queued_ms`, so the job's scoring window is unchanged: a delivery past the window
+    is refused (its vote would be published in no report); the bundle waits count from the rejudge;
+  - refused for a job with no vote of this validator, an override's pass, or with no judge (`--votes off`);
+    asked again while pending, it answers the same record;
+  - published: the hourly report's `votes.rejudged` names each rejudge's reason and the old and new vote (score,
+    value, time, signature); the vote scores nothing, so every report still recomputes.
+
 ## [0.6.51] - 2026-12-16
 
 ### Added

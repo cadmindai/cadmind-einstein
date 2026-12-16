@@ -236,6 +236,11 @@ validator: freeze on submit, fork, read Watt's verdict (the gate), copy check, s
   <reason>` while a pass is recorded worth the judge's value of the version (`override` on the outcome, published
   and recomputed). With `deliver` the platform then hands the version to the client, flagged as not passed by the
   final gate, at the operator's explicit price. Refused for a job that passed; idempotent.
+- **The operator's rejudge** (`POST /v1/operator/rejudge {job, reason}`, `docs/REJUDGE.md`): a delivered job whose
+  vote was made on a review bundle the platform made wrong is judged again. The platform forgets the bundle
+  (audited), the review is taken again inside the job's own scoring window, and the new vote replaces the old one;
+  the report's `votes.rejudged` publishes the reason and both votes. The vote scores nothing, so no point changes;
+  refused for an override's job, a job with no vote of ours, or past the window; idempotent while pending.
 - A `not-allowed` rejection always gets a second, independent opinion: one rejection never ends a job, otherwise
   "not allowed" would be the cheapest way to skip work.
 - A miner that deregisters mid-job, or is disabled for abuse, loses the job without a score, and that attempt does

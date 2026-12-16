@@ -575,6 +575,24 @@ class OperatorClient:
         )
         return dict(out) if isinstance(out, Mapping) else {}
 
+    def rejudge(self, job: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        """The operator's rejudge of a delivered ``job`` on the platform (docs/REJUDGE.md), with the
+        queue key: ``{reason}`` -- the platform forgets the job's review bundle (the next ask for it
+        makes it again, with today's code and recheck) and the finding of our vote on it, and
+        audits it; answered ``{job, state: "forgotten", bundle, vote}``. Asked again, it forgets
+        again. 404 for a job that is not this validator's, 409 for one that is not einstein's
+        (``not_einstein``), not delivered (``not_delivered``) or whose review was never delivered
+        (``no_review``)."""
+        out = self._call(
+            "POST",
+            f"/api/engine/einstein/jobs/{quote(job, safe='')}/rejudge",
+            dict(body),
+            base=self.queue,
+            role=QUEUE,
+            job=True,
+        )
+        return dict(out) if isinstance(out, Mapping) else {}
+
     def fetch_bundle(self, url: str, max_bytes: int) -> bytes:
         """A bundle's bytes from its signed link (no credential is sent: the link is the
         authority). Only a link on the platform's own origin is fetched."""

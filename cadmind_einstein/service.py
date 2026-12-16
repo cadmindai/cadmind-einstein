@@ -88,7 +88,10 @@ tries and ``assigned`` untouched: ``Desk.clear``); ``POST /v1/operator/override 
 deliver?, charge?, force?}`` (the gate override of one failed job, docs/GATE-OVERRIDE.md: its
 builder's last version verified on today's Watt -- with ``force``, past its design's errors --
 judged, recorded as a pass worth the judge's value and, with ``deliver`` (never a forced one),
-handed to its client at the price ``charge``: ``Desk.override``). Jobs are not
+handed to its client at the price ``charge``: ``Desk.override``); ``POST /v1/operator/rejudge
+{job, reason}`` (a delivered job judged again, its vote made on wrong inputs, docs/REJUDGE.md: the
+platform forgets its review bundle, the review is taken again and the new vote replaces the old:
+``Desk.rejudge``). Jobs are not
 posted here: the validator CLAIMS them from the platform's queue when it has a free admitted miner
 (``platform.claim``).
 
@@ -159,6 +162,7 @@ BEARER = (
     "/v1/operator/void",
     "/v1/operator/clear",
     "/v1/operator/override",
+    "/v1/operator/rejudge",
 )
 """POST routes for the platform and the operator"""
 PRACTICE_RETIRED = {
@@ -856,6 +860,11 @@ def serve(
                             charge=charge,
                             force=force,
                         ),
+                    )
+                elif self.path == "/v1/operator/rejudge":
+                    self._send(
+                        200,
+                        desk.rejudge(str(body.get("job") or ""), str(body.get("reason") or "")),
                     )
                 elif self.path == "/v1/operator/clear":
                     hotkeys = body.get("hotkeys")

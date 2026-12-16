@@ -12,6 +12,7 @@
     cadmind-einstein-operator ... void JOB [JOB ...] --reason "WHY" [--kind reject|copy|gate]
     cadmind-einstein-operator ... override JOB --reason "WHY" [--deliver [--charge none|meter]]
     cadmind-einstein-operator ... override JOB --reason "WHY" --force
+    cadmind-einstein-operator ... rejudge JOB [JOB ...] --reason "WHY"
 
 ``pending`` lists the key requests (hotkey, coldkey, first and last ask, client address, the miner's
 note, its place on the waitlist); ``approve`` lets the hotkey's next ``agent_key`` call take its own
@@ -41,7 +42,12 @@ before they were refunded); ``--force`` pays it past failing checks: the platfor
 version past its design's errors (refusing only one that built nothing for the judge), the judge
 votes as usual and the pass is published with ``forced`` and the error codes; a forced override is
 never delivered (``--force --deliver`` is refused, and so is a later ``--deliver``). It runs in the
-background: the same command asked again says where it stands. An
+background: the same command asked again says where it stands. ``rejudge`` has the judge vote
+again on delivered jobs whose vote was made on wrong inputs (docs/REJUDGE.md): the platform forgets
+each one's review bundle (made again with today's code), the review is taken again, and the new
+vote replaces the old one, published with the reason and the old and new scores; each job must have
+a vote of this validator and be inside the scoring window; asked again while pending, it answers
+the same record. An
 approved miner still passes the entry test once before any job or weight, while the lanes are
 closed. The token file (the validator's ``--token-file``, mode 0600) is read, never printed.
 """
@@ -165,6 +171,12 @@ def parser() -> argparse.ArgumentParser:
             "as forced with their codes; never delivered (not with --deliver)"
         ),
     )
+    p = sub.add_parser(
+        "rejudge",
+        help="have the judge vote again on delivered jobs whose vote was made on wrong inputs",
+    )
+    p.add_argument("job", nargs="+", help="the job id(s)")
+    p.add_argument("--reason", required=True, help="why: published with the old and the new vote")
     p = sub.add_parser("launch-equal", help="the launch rule: on, off, or its status")
     p.add_argument("switch", choices=("on", "off", "status"))
     p = sub.add_parser(
@@ -231,6 +243,21 @@ def main(argv: list[str] | None = None) -> int:
                 {"job": job, "reason": a.reason, "kind": a.kind},
             )
             for job in jobs
+        ]
+        code = next((c for c, _ in rows if c != 200), 200)
+        out = (
+            rows[0][1]
+            if len(rows) == 1
+            else [
+                {"job": j, "status": c, "answer": o} for j, (c, o) in zip(jobs, rows, strict=True)
+            ]
+        )
+    elif a.command == "rejudge":
+        # one call per job: a job refused (no vote, past the window) does not stop the others
+        jobs = list(dict.fromkeys(a.job))
+        rows = [
+            call(a.validator, token, "POST", "/v1/operator/rejudge", {"job": j, "reason": a.reason})
+            for j in jobs
         ]
         code = next((c for c, _ in rows if c != 200), 200)
         out = (

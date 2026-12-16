@@ -133,3 +133,11 @@ recompute:
 - It never runs on a job that already passed, nor twice: the second ask answers the first record.
 - It never charges silently: the price is the operator's explicit `--charge`, `none` by default.
 - It never delivers a forced override, and never pays one that built nothing for the judge.
+
+## Judged again: the rejudge
+
+An override is judged by the normal vote on the platform's bundle. When a delivered job's vote was
+made on a bundle the platform made wrong, the owner's tool is the rejudge (docs/REJUDGE.md):
+`cadmind-einstein-operator rejudge JOB --reason "WHY"` -- the platform forgets the bundle, the judge
+votes again, and the new vote replaces the old one, published with both. An override's own job is
+never rejudged: its pass is worth the vote it was recorded with.

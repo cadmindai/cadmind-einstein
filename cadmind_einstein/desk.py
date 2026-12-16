@@ -376,6 +376,10 @@ OVERRIDE_TRIES = 6
 """how many verifications that failed on the platform's side an override asks before it ends
 refused"""
 OVERRIDE_REFUSALS = (400, 403, 404, 409, 410, 422)
+REJUDGE_OPEN = ("judging",)
+"""a rejudge's state while the new vote is awaited; ``done`` and ``failed`` are its ends"""
+REJUDGE_KEEP = 8
+"""a job's earlier rejudges kept in its record (``earlier``), at most"""
 FORCED_NO_DELIVERY = (
     "a forced override is never delivered: a design that does not verify clean is not handed to"
     " a client"
@@ -673,6 +677,7 @@ class Platform(Protocol):
     # improvement jobs (:mod:`.improvement`)
     def improvement_next(self, hotkey: str) -> dict[str, Any]: ...
     def override(self, job: str, body: Mapping[str, Any]) -> dict[str, Any]: ...
+    def rejudge(self, job: str, body: Mapping[str, Any]) -> dict[str, Any]: ...
     def grant_improvement(self, hotkey: str, try_id: str) -> tuple[str, str]: ...
 
 
@@ -1123,6 +1128,9 @@ class Desk:
         self.overrides: dict[str, dict[str, Any]] = {}
         """job -> the operator's gate override of it (:meth:`override`; persisted, never removed)"""
         self._overriding: set[str] = set()
+        self.rejudges: dict[str, dict[str, Any]] = {}
+        """job -> the operator's rejudge of it (:meth:`rejudge`; persisted, never removed)"""
+        self._rejudging: set[str] = set()
         self.archive = archive
         """the calibration archive (:class:`.archive.Archive`): each job's row as it ended and as
         the store lets it go; None keeps none"""
@@ -1364,6 +1372,8 @@ class Desk:
             yield "approval", r.hotkey, asdict(r)
         for k, rec in self.overrides.items():
             yield "override", k, rec
+        for k, rec in self.rejudges.items():
+            yield "rejudge", k, rec
         yield (
             "meta",
             "desk",
@@ -1447,6 +1457,9 @@ class Desk:
         for k, row in self.store.items("override").items():
             self.overrides[k] = dict(row)
             self._saved[("override", k)] = json.dumps(row, sort_keys=True)
+        for k, row in self.store.items("rejudge").items():
+            self.rejudges[k] = dict(row)
+            self._saved[("rejudge", k)] = json.dumps(row, sort_keys=True)
         meta = self.store.get("meta", "desk") or {}
         self.assigned = dict(meta.get("assigned") or {})
         self.rejected = dict(meta.get("rejected") or {})
@@ -4070,6 +4083,189 @@ class Desk:
         self._event("override", job_id, step="delivered", charged=rec["charged"])
         self.log(f"job {job_id}: gate override delivered to its client ({rec['charged']} credits)")
 
+    # -- the operator's rejudge (docs/REJUDGE.md) -----------------------------------------------
+
+    def rejudge(self, job_id: str, reason: str) -> dict[str, Any]:
+        """The operator's rejudge of a delivered job whose vote was made on wrong inputs (a fact
+        sheet the platform made wrong, docs/REJUDGE.md): the platform forgets the job's review
+        bundle (the next ask makes it again with today's code), audited; then the reviewer's row is
+        taken again (:meth:`.votes.Reviewer.again`). The new vote replaces the old one where votes
+        are keyed by job; the record (job, reason, the old vote's score and value, asked_ms, state,
+        the new vote's once it is in) is logged at each step and published in the hourly report's
+        ``votes.rejudged`` (:meth:`rejudged_report`).
+
+        Refused: no reason (400); a validator that runs no judge (409 ``no_judge``); a job with an
+        override (409 ``overridden``: its pass is worth the vote it was recorded with); a job with
+        no vote of ours (404 ``no_vote``); a review that cannot be asked again (409
+        ``not_again``: past the scoring window, or pending); the platform's refusal (its status and
+        code; nothing changed here) or the platform unreachable (502, nothing changed: ask again).
+        Asked again while one is pending, it answers the same record (idempotent); asked after one
+        ended, it starts a new one (the ended one kept in ``earlier``)."""
+        from .votes import vote_out  # noqa: PLC0415 -- votes imports this module
+
+        why = _clean(reason, REASON_MAX)
+        if not why:
+            raise DeskError("a rejudge says why, for the record")
+        job_id = str(job_id or "")
+        if not job_id:
+            raise DeskError("a rejudge names the job")
+        rv = self.reviewer
+        with self._mut():
+            rec = self.rejudges.get(job_id)
+            if rec is not None and rec.get("state") in REJUDGE_OPEN:
+                return {**self._rejudge_view(rec), "again": True}
+            if rv is None or not getattr(rv, "active", False):
+                raise DeskError(
+                    "this validator runs no judge (--votes off): there is no vote to make again",
+                    409,
+                    "no_judge",
+                )
+            if job_id in self.overrides:
+                raise DeskError(
+                    "that job's pass is an override's, worth the vote it was recorded with: it is"
+                    " not judged again",
+                    409,
+                    "overridden",
+                )
+            if job_id in self._rejudging:
+                raise DeskError("that job's rejudge is being asked now: ask again", 409, "busy")
+            self._rejudging.add(job_id)
+        try:
+            old = rv.kv.get("vote", f"{job_id}|{rv.me}")
+            out = vote_out(old) if isinstance(old, Mapping) else None
+            if out is None:
+                raise DeskError(
+                    "no vote of this validator on that job: nothing to judge again", 404, "no_vote"
+                )
+            refusal = rv.again_refusal(job_id, self.now_ms())
+            if refusal:
+                raise DeskError(refusal, 409, "not_again")
+            try:
+                got = dict(self.platform.rejudge(job_id, {"reason": why}))
+            except PlatformError as e:
+                if e.ours or e.status not in OVERRIDE_REFUSALS:
+                    raise DeskError(
+                        f"the platform could not be asked ({e.status} {e.code} {e}): nothing"
+                        " changed, ask again",
+                        502,
+                        "platform",
+                    ) from None
+                raise DeskError(
+                    f"the platform refused: {e}", e.status, e.code or "platform_refused"
+                ) from None
+            with self._mut():
+                now = self.now_ms()
+                before = self.rejudges.get(job_id)
+                earlier = list((before or {}).get("earlier") or [])
+                if before is not None:
+                    earlier.append({k: v for k, v in before.items() if k != "earlier"})
+                rec = {
+                    "job": job_id,
+                    "hotkey": str(old.get("hotkey") or ""),
+                    "reason": why,
+                    "state": "judging",
+                    "asked_ms": now,
+                    "old": _vote_facts(old, out),
+                    "bundle": bool(got.get("bundle")),
+                    "why": "",
+                }
+                if earlier:
+                    rec["earlier"] = earlier[-REJUDGE_KEEP:]
+                # in the same transaction as the record (one store): the review taken again
+                try:
+                    rv.again(job_id, now)
+                except ValueError as e:  # its row changed since: nothing recorded
+                    raise DeskError(str(e), 409, "not_again") from None
+                self.rejudges[job_id] = rec
+                view = self._rejudge_view(rec)
+        finally:
+            with self._lock:
+                self._rejudging.discard(job_id)
+        self._event(
+            "rejudge", job_id, step="asked", score=rec["old"]["score"], bundle=rec["bundle"]
+        )
+        self.log(
+            f"job {job_id}: rejudge asked by the operator (was {rec['old']['score']}/3): {why}"
+        )
+        return view
+
+    @staticmethod
+    def _rejudge_view(rec: Mapping[str, Any]) -> dict[str, Any]:
+        return dict(rec)
+
+    def rejudges_view(self) -> list[dict[str, Any]]:
+        """Every rejudge's record, newest first (the operator's read)."""
+        with self._lock:
+            rows = [self._rejudge_view(r) for r in self.rejudges.values()]
+        return sorted(rows, key=lambda r: -int(r.get("asked_ms") or 0))
+
+    def rejudged_report(self, jobs: Iterable[str]) -> list[dict[str, Any]]:
+        """The hourly report's ``votes.rejudged``: the rejudge of each of these jobs (the window's)
+        -- its reason, state, the vote it replaced and the one that replaced it (score, value,
+        when, the judge's version, the signature: each vote's own published item), oldest ask
+        first. A vote on such a job in the report is the new one once ``state`` is ``done``."""
+        wanted = set(jobs)
+        keys = ("job", "reason", "state", "asked_ms", "ended_ms", "old", "new", "why", "earlier")
+        with self._lock:
+            rows = [
+                {k: r[k] for k in keys if r.get(k) not in (None, "")}
+                for j, r in self.rejudges.items()
+                if j in wanted
+            ]
+        return sorted(rows, key=lambda r: (int(r.get("asked_ms") or 0), r["job"]))
+
+    def _watch_rejudges(self) -> None:
+        """Each pending rejudge: ``done`` with the new vote once the reviewer recorded it,
+        ``failed`` when the review was dropped (the old vote stands)."""
+        from .votes import vote_out  # noqa: PLC0415 -- votes imports this module
+
+        rv = self.reviewer
+        if rv is None:
+            return
+        with self._lock:
+            open_ = [
+                (k, int(r.get("asked_ms") or 0))
+                for k, r in self.rejudges.items()
+                if r.get("state") in REJUDGE_OPEN
+            ]
+        for job_id, asked in open_:
+            row = rv.kv.get("review", job_id)
+            row = row if isinstance(row, Mapping) else {}
+            if int(row.get("again_ms") or 0) != asked:
+                state, why = "failed", "its review left the queue before it was judged again"
+            elif row.get("state") in ("failed", "expired"):
+                state, why = "failed", f"the judge could not vote: {row.get('why') or row['state']}"
+            elif row.get("state") == "done":
+                state, why = "done", ""
+            else:
+                continue
+            new = rv.kv.get("vote", f"{job_id}|{rv.me}") if state == "done" else None
+            out = vote_out(new) if isinstance(new, Mapping) else None
+            if state == "done" and out is None:
+                state, why = "failed", "the new vote is no score"
+            with self._mut():
+                rec = self.rejudges.get(job_id)
+                if rec is None or int(rec.get("asked_ms") or 0) != asked:
+                    continue
+                rec["state"], rec["why"], rec["ended_ms"] = state, why[:300], self.now_ms()
+                if out is not None and isinstance(new, Mapping):
+                    rec["new"] = _vote_facts(new, out)
+            if state == "done":
+                self._event(
+                    "rejudge",
+                    job_id,
+                    step="voted",
+                    was=rec["old"]["score"],
+                    score=rec["new"]["score"],
+                )
+                self.log(
+                    f"job {job_id}: rejudged {rec['old']['score']}/3 -> {rec['new']['score']}/3:"
+                    f" {rec['reason']}"
+                )
+            else:
+                self._event("rejudge", job_id, step="failed", why=why[:200])
+                self.log(f"ALERT: job {job_id}: rejudge failed, the old vote stands: {why[:300]}")
+
     def versions(self, job: Job) -> dict[str, Any]:  # noqa: ARG002 -- one deadline for every job
         """What the validator knows of the versions a job was run and judged under, as
         its result names them: this einstein, the job's deadline and the gate
@@ -4562,6 +4758,7 @@ class Desk:
         for job, m in plan:
             self._spawn(self._assign, job, m)
         self._spawn_overrides(now)
+        self._watch_rejudges()
         self._spawn_flush()
         with self._lock:
             revoke = bool(self._revoke)
@@ -6501,3 +6698,16 @@ class Desk:
                 "stage": "answers",
                 "error": f"the delivered project could not be read ({type(e).__name__})",
             }
+
+
+def _vote_facts(vote: Mapping[str, Any], out: Mapping[str, Any]) -> dict[str, Any]:
+    """A vote as a rejudge's record names it: its score and value (:func:`.votes.vote_out`), when
+    it was made, the judge's version and its signature -- the keys that find it among a report's
+    published votes."""
+    return {
+        "score": int(out["score"]),
+        "value": float(out["value"]),
+        "at_ms": int(vote.get("at_ms") or 0),
+        "judge_version": str(vote.get("judge_version") or ""),
+        "sig": str(vote.get("sig") or ""),
+    }

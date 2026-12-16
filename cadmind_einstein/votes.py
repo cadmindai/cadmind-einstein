@@ -217,6 +217,46 @@ class Reviewer:
     def queue(self) -> list[dict[str, Any]]:
         return sorted(self.kv.items("review").values(), key=lambda r: r["queued_ms"])
 
+    def again_refusal(self, job: str, now_ms: int | None = None) -> str:
+        """Why the review of ``job`` cannot be asked again (:meth:`again`), or ``''``."""
+        row = self.kv.get("review", job)
+        if not isinstance(row, Mapping):
+            return "no review of that job in the queue (past the window, or never queued)"
+        now = self.now_ms() if now_ms is None else now_ms
+        if now - int(row.get("queued_ms") or 0) > WINDOW_H * HOUR_MS:
+            # the hourly report publishes the votes of the window's jobs only (a deferred review
+            # may live longer: its vote on a job past the window would be published nowhere)
+            return (
+                "that delivery has left the scoring window: a vote on it would be published in no"
+                " report"
+            )
+        if row.get("state") == "pending":
+            return "its review is still pending: it is judged once already, on the bundle made now"
+        return ""
+
+    def again(self, job: str, now_ms: int | None = None) -> dict[str, Any]:
+        """The review of ``job`` taken again by the next pass (the operator's rejudge,
+        docs/REJUDGE.md): ``pending``, tries 0, due now. ``queued_ms`` stays the delivery's: it is
+        what keeps a review inside the scoring window (:func:`life_ms`, :meth:`forget_before`), as
+        it kept the first one; the hourly report publishes the votes of the window's jobs only, so
+        a delivery past the window is refused (a vote on it would be published nowhere). The
+        bundle waits count from ``again_ms`` (the platform forgot its bundle and makes it again,
+        :meth:`_review`). The vote
+        recorded before stays until the new one replaces it (votes are keyed by job and
+        validator); a finding of it held here is dropped (the platform dropped its own). Raises
+        ``ValueError`` with :meth:`again_refusal`'s why."""
+        now = self.now_ms() if now_ms is None else now_ms
+        why = self.again_refusal(job, now)
+        if why:
+            raise ValueError(why)
+        row = dict(self.kv.get("review", job))
+        for k in ("done_ms", "parts", "parts_ms"):
+            row.pop(k, None)
+        row.update(state="pending", tries=0, next_ms=now, why="", again_ms=now)
+        self.kv.put("review", job, row)
+        self.kv.delete("finding", job)
+        return row
+
     def _later(
         self, row: dict[str, Any], why: str, *, count: bool = True, wait_s: float = 0.0
     ) -> str:
@@ -244,12 +284,7 @@ class Reviewer:
             if not due:
                 return "idle"
             row = dict(due[0])
-            # a vote deferred for its parts may come after the scoring window: it is recorded and
-            # published, and scores nothing once the job has left the window
-            life_ms = WINDOW_H * HOUR_MS
-            if row.get("deferred"):
-                life_ms = max(life_ms, int((PARTS_WAIT_S + 2 * BUNDLE_WAIT_S) * 1000))
-            if now - int(row["queued_ms"]) > life_ms:
+            if now - int(row["queued_ms"]) > life_ms(row):
                 row["state"] = "expired"
                 self.kv.put("review", row["job"], row)
                 return "expired"
@@ -284,7 +319,9 @@ class Reviewer:
             if row.get("deferred") and not row.get("parts"):
                 row["parts"] = "built"
                 row["parts_ms"] = self.now_ms()
-            remade_since = int(row.get("parts_ms") or row["queued_ms"])
+            remade_since = max(
+                int(row.get("parts_ms") or row["queued_ms"]), int(row.get("again_ms") or 0)
+            )
             if (
                 parts is not None
                 and parts.get("assembled") is False
@@ -304,7 +341,11 @@ class Reviewer:
                 # final on the platform (asked again, it is not made again): counted, so the review
                 # is dropped in about 2 h of retries, not after a day's wait
                 return self._later(row, "bundle failed on the platform")
-            waited_from = max(int(row["queued_ms"]), int(row.get("parts_ms") or 0))
+            # a review asked again (:meth:`again`) waits for its bundle from then: the platform
+            # forgot the one it had
+            waited_from = max(
+                int(row["queued_ms"]), int(row.get("parts_ms") or 0), int(row.get("again_ms") or 0)
+            )
             if self.now_ms() - waited_from > BUNDLE_WAIT_S * 1000:
                 return self._later(row, f"no bundle after {BUNDLE_WAIT_S / 3600:g} h")
             wait = float(got.get("retry_s") or RETRY_FIRST_S)
@@ -732,6 +773,16 @@ class Reviewer:
                 if row.get("validator") == self.me:
                     # what was (or was not) sent to the platform of it goes with it
                     self.kv.delete("voteout", str(row.get("job") or k.split("|", 1)[0]))
+
+
+def life_ms(row: Mapping[str, Any]) -> int:
+    """How long after ``queued_ms`` (its delivery) a review row may still be judged: the scoring
+    window. A vote deferred for its parts may come after it: it is recorded and published, and
+    scores nothing once the job has left the window."""
+    life = WINDOW_H * HOUR_MS
+    if row.get("deferred"):
+        life = max(life, int((PARTS_WAIT_S + 2 * BUNDLE_WAIT_S) * 1000))
+    return life
 
 
 def deciding_sample(vote: Mapping[str, Any]) -> Mapping[str, Any] | None:
