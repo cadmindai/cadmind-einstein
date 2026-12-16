@@ -7,6 +7,18 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A forced gate override** (`cadmind-einstein-operator override JOB --reason WHY --force`, `force: true` on
+  `POST /v1/operator/override`; `docs/GATE-OVERRIDE.md`): pays a builder whose kept version does not verify clean on
+  today's Watt.
+  - the platform verifies it past its design's errors and failing tests, and answers with the error codes it found;
+    only a version that built nothing for the judge is still refused;
+  - the normal vote judges it and the pass is worth the judge's value, as for any override; its published `override`
+    carries `forced: true` and `errors`, so the record shows it was paid past failing checks;
+  - a forced override is never delivered: `--force --deliver` is refused, and so is a later `--deliver`;
+  - asked with `--force` over an override refused unforced, it is verified again, forced.
+
 ## [0.6.50] - 2026-12-16
 
 ### Added

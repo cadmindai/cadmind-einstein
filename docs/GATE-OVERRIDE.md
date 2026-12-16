@@ -15,7 +15,8 @@ An override skips the **mutation guard**, and nothing else. Before anything is j
 the builder's last version is **built and its tests run on today's Watt release** (never on the
 release the job ran on, which may hold the very fault being overridden). A version whose build or
 tests fail, or whose checks report any error other than the missing guard record, is refused: the
-override changes nothing.
+override changes nothing -- unless the owner forces it (`--force`, below), which pays the builder
+past those checks but never delivers the version.
 
 The judge is the validators' normal judge (`rate` mode, the configured version, the platform's
 review bundle of the version), as for any delivery. No guard is claimed anywhere: Watt's report of
@@ -39,12 +40,12 @@ operator ──override JOB──▶ validator ──verify──▶ platform: f
 ```
 
 1. **The command.** `cadmind-einstein-operator --token-file T override JOB --reason "WHY"
-   [--deliver [--charge none|meter]]` calls `POST /v1/operator/override {job, reason, deliver,
-   charge}` with the operator token, like every other operator command. The reason is required.
+   [--deliver [--charge none|meter] | --force]` calls `POST /v1/operator/override {job, reason,
+   deliver, charge, force}` with the operator token, like every other operator command. The reason is required.
    The answer is the override's record (its state); the work goes on in the background, and the same
    command asked again answers where it stands (idempotent).
 2. **Refusals, at once.** No reason; `--charge meter` without `--deliver`; a job with a passing
-   outcome in the record (`409 already_passed`); a job with no gate or timeout failure of a client
+   outcome in the record (`409 already_passed`); `--force` with `--deliver`; a job with no gate or timeout failure of a client
    round its builder accepted (`404`); a validator with no judge (`--votes off`: `409`).
 3. **Verify** (the platform's side, `POST /api/engine/einstein/jobs/{job}/override {action:
    "verify"}`, the validator's queue key). The platform forks the version it kept for the job onto
@@ -59,7 +60,8 @@ operator ──override JOB──▶ validator ──verify──▶ platform: f
      timeout failure of it too, each with `void: "operator override: <reason>"`, out of its miner's
      record, weight and failure counts;
    - a pass is added for the builder: `kind: "pass"`, `stage: "override"`, with
-     `override: {reason, score, value, judge, digest, commit, release, deliver, at_ms}`.
+     `override: {reason, score, value, judge, digest, commit, release, deliver, at_ms}`, and with
+     `forced: true, errors: [codes]` when it was paid past failing checks (`--force`).
    A pass recorded so is worth the judge's value `v` (`{0: 0, 1: 0.3, 2: 0.65, 3: 1.0}`) in rating
    and weight points, size 1 -- a weak design earns less, a sound one is paid fully. Once its client
    gives a verdict (a download, stars, a quality refund: only possible after a delivery) that verdict
@@ -69,6 +71,41 @@ operator ──override JOB──▶ validator ──verify──▶ platform: f
    final gate (operator override: <reason>)". `--charge none` (the default) takes nothing; `--charge
    meter` takes what the job's own meters had taken before they were refunded, once. Without
    `--deliver` the job stays failed for its client.
+
+## Forced: paid past failing checks (`--force`)
+
+A builder can do real, sound-enough work on a job whose kept version, rebuilt on today's Watt, still
+fails a check: a check that got stricter since the job ran, or an error the builder could not have
+seen inside the job's deadline. Verification refuses such a version, and without a way past it the
+builder is never paid for the work. `--force` is that way, and it pays the builder only:
+
+```
+cadmind-einstein-operator --token-file T override JOB --reason "WHY" --force
+```
+
+- **Verify, forced.** The validator asks the platform with `{action: "verify", force: true}`. The
+  platform runs the same `watt build`, `watt test` and `watt report`, but the design's errors and
+  failing tests do not refuse it: it answers `verified` with the usual facts plus `forced: true`
+  and `errors`, the error codes the runs found (all but the missing guard record), and still makes
+  the judge's bundle from what was built.
+- **Still refused when nothing was built.** A build or report that did not run to an end, no
+  `build/report.json`, no design named by `watt status`, an export of another design: then there is
+  no version for the judge to value, and a forced override pays the judge's value of a real
+  version -- it cannot invent one. It ends `refused`, nothing recorded.
+- **Judged and recorded as usual.** The normal vote; the pass is worth the judge's value `v`, so a
+  design the judge rates poorly earns little. The pass's `override` carries `forced: true` and
+  `errors: [codes]` beside the other facts, in the hourly report: anyone reading the record sees it
+  was paid past failing checks, and which.
+- **Never delivered.** `--force` with `--deliver` is refused at once (`400`, and the CLI refuses it
+  before calling), and a later `--deliver` of a forced override is refused (`409 forced`); the
+  platform refuses it too (`409 override_forced`). A design that does not verify clean is never
+  handed to a client: the job stays failed, and refunded, for its client.
+- **Over an earlier refusal.** Asked with `--force` on an override that ended `refused` unforced,
+  the override starts again at `verify`, forced, with the new reason (the platform verifies it
+  again). Any other record answers as it stands; a forced refusal is final.
+- A forced ask that the platform verifies clean (`forced` absent from its answer: it had verified
+  the version before) is recorded unforced: nothing was paid past. A `forced` answer to an
+  unforced ask ends the override `refused`: a version is never paid past its checks unasked.
 
 ## States (the validator's record)
 
@@ -95,3 +132,4 @@ recompute:
   no guard was recorded.
 - It never runs on a job that already passed, nor twice: the second ask answers the first record.
 - It never charges silently: the price is the operator's explicit `--charge`, `none` by default.
+- It never delivers a forced override, and never pays one that built nothing for the judge.

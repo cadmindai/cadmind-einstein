@@ -6,7 +6,9 @@ worth the judge's value; with ``deliver`` handed to the client at the operator's
 - with ``deliver``: delivered after the pass is recorded, at the price asked (``none``, ``meter``);
 - refused: a job that passed, no reason, no gate failure, no judge, a price without a delivery;
 - the operator's token only; idempotent; published in the hourly report and recomputed from it;
-- the points are the judge's value of the version (a weak one earns less), until its client speaks.
+- the points are the judge's value of the version (a weak one earns less), until its client speaks;
+- ``force``: verified past failing checks, judged and recorded as usual, published ``forced`` with
+  the error codes; never delivered (with ``deliver``, or a later ``deliver``).
 """
 
 from __future__ import annotations
@@ -431,6 +433,181 @@ class TestRefusalsAndIdempotency(_OverrideRig):
             )
 
 
+FORCED = {**VERIFIED, "forced": True, "errors": ["W0812", "W0746", "W0812"]}
+
+
+class TestForced(_OverrideRig):
+    def test_forced_it_is_verified_past_its_errors_judged_and_recorded_as_forced(self) -> None:
+        self.failed_job()
+        self.answers["verify"] = [FORCED]
+        out = self.desk.override("a1b2c3d4e5f6", REASON, force=True)
+        self.assertEqual((out["state"], out["force"], out["deliver"]), ("verify", True, False))
+        rec = self.step()["a1b2c3d4e5f6"]
+        self.assertEqual(self.calls[-1][1]["force"], True, "the platform is asked to force it")
+        self.assertEqual((rec["state"], rec["forced"]), ("judging", True))
+        self.assertEqual(rec["errors"], ["W0746", "W0812"])
+        self.assertEqual(self.reviewer.queued, [("a1b2c3d4e5f6", A)], "the normal vote")
+        self.reviewer.vote("a1b2c3d4e5f6", 2)
+        rec = self.run_to("a1b2c3d4e5f6", "done")
+        (o,) = self.passes("a1b2c3d4e5f6")
+        self.assertEqual((o.s, o.w, o.parts["event"]), (0.65, 0.65, "override"))
+        self.assertEqual(
+            {k: o.override[k] for k in ("forced", "errors", "score", "value", "deliver")},
+            {
+                "forced": True,
+                "errors": ["W0746", "W0812"],
+                "score": 2,
+                "value": 0.65,
+                "deliver": False,
+            },
+        )
+        gate = next(o for o in self.ledger.outcomes if o.job == "a1b2c3d4e5f6" and o.kind == "gate")
+        self.assertEqual(gate.void, f"operator override: {REASON}")
+        self.assertNotIn("deliver", [c[1]["action"] for c in self.calls])
+        self.assertTrue(any('"forced":true' in x for x in self.logs))
+        # a later delivery of it is refused: never handed to a client
+        with self.assertRaises(DeskError) as e:
+            self.desk.override("a1b2c3d4e5f6", REASON, deliver=True)
+        self.assertEqual((e.exception.status, e.exception.code), (409, "forced"))
+        self.assertEqual(self.desk.overrides["a1b2c3d4e5f6"]["state"], "done")
+        self.assertFalse(self.desk.overrides["a1b2c3d4e5f6"]["deliver"])
+        self.step()
+        self.assertNotIn("deliver", [c[1]["action"] for c in self.calls])
+        self.assertEqual(len(self.passes("a1b2c3d4e5f6")), 1)
+
+    def test_force_with_deliver_is_refused(self) -> None:
+        self.failed_job()
+        for charge in ("none", "meter"):
+            with self.assertRaises(DeskError) as e:
+                self.desk.override("a1b2c3d4e5f6", REASON, deliver=True, charge=charge, force=True)
+            self.assertEqual(e.exception.status, 400)
+            self.assertIn("never delivered", str(e.exception))
+        with self.assertRaises(DeskError):
+            self.desk.override("a1b2c3d4e5f6", "", force=True)
+        self.assertEqual(self.desk.overrides, {})
+
+    def test_a_later_deliver_while_it_is_judged_is_refused_too(self) -> None:
+        self.failed_job()
+        self.answers["verify"] = [FORCED]
+        self.desk.override("a1b2c3d4e5f6", REASON, force=True)
+        self.step()
+        with self.assertRaises(DeskError) as e:
+            self.desk.override("a1b2c3d4e5f6", REASON, deliver=True)
+        self.assertEqual(e.exception.status, 409)
+        self.reviewer.vote("a1b2c3d4e5f6", 3)
+        self.assertEqual(self.run_to("a1b2c3d4e5f6", "done")["deliver"], False)
+
+    def test_forced_over_an_unforced_refusal_it_is_verified_again(self) -> None:
+        self.failed_job()
+        self.answers["verify"] = [{"state": "refused", "why": "the report found errors: W0746"}]
+        self.desk.override("a1b2c3d4e5f6", REASON)
+        self.assertEqual(self.step()["a1b2c3d4e5f6"]["state"], "refused")
+        self.assertNotIn("force", self.calls[-1][1], "an unforced ask is not forced")
+        again = self.desk.override("a1b2c3d4e5f6", REASON)
+        self.assertEqual(again["state"], "refused", "unforced, a refusal stands")
+        self.answers["verify"] = [FORCED]
+        out = self.desk.override("a1b2c3d4e5f6", "paid past W0746 and W0812", force=True)
+        self.assertEqual((out["state"], out["force"]), ("verify", True))
+        self.assertEqual(out["reason"], "paid past W0746 and W0812")
+        rec = self.step()["a1b2c3d4e5f6"]
+        self.assertEqual((rec["state"], self.calls[-1][1]["force"]), ("judging", True))
+        self.reviewer.vote("a1b2c3d4e5f6", 1)
+        self.run_to("a1b2c3d4e5f6", "done")
+        (o,) = self.passes("a1b2c3d4e5f6")
+        self.assertEqual((o.s, o.override["forced"]), (0.3, True))
+        self.assertEqual(o.override["reason"], "paid past W0746 and W0812")
+
+    def test_forced_nothing_built_is_refused_and_records_nothing(self) -> None:
+        self.failed_job()
+        self.answers["verify"] = [
+            {"state": "refused", "why": "nothing built for the judge: watt build did not finish"}
+        ]
+        self.desk.override("a1b2c3d4e5f6", REASON, force=True)
+        rec = self.step()["a1b2c3d4e5f6"]
+        self.assertEqual(rec["state"], "refused")
+        self.assertIn("nothing built", rec["why"])
+        self.assertEqual(self.passes("a1b2c3d4e5f6"), [])
+        self.assertEqual(self.desk.override("a1b2c3d4e5f6", REASON, force=True)["state"], "refused")
+
+    def test_unforced_it_is_never_paid_as_forced(self) -> None:
+        self.failed_job()
+        self.answers["verify"] = [FORCED]
+        self.desk.override("a1b2c3d4e5f6", REASON)
+        rec = self.step()["a1b2c3d4e5f6"]
+        self.assertEqual(rec["state"], "refused")
+        self.assertEqual(self.reviewer.queued, [])
+        self.failed_job("other", B)
+        self.answers["verify"] = [VERIFIED]
+        self.desk.override("other", REASON)
+        self.step()
+        self.reviewer.vote("other", 3)
+        self.run_to("other", "done")
+        (o,) = self.passes("other")
+        self.assertNotIn("forced", o.override)
+        self.assertNotIn("errors", o.override)
+        # forced, but verified clean: nothing was paid past
+        self.failed_job("clean", B)
+        self.desk.override("clean", REASON, force=True)
+        self.step()
+        self.reviewer.vote("clean", 3)
+        self.run_to("clean", "done")
+        (o,) = self.passes("clean")
+        self.assertNotIn("forced", o.override)
+
+    def test_the_cli_and_the_route_carry_force(self) -> None:
+        tok = Path(self.tmp.name) / "token"
+        tok.write_text(TOKEN)
+        tok.chmod(0o600)
+        with mock.patch.object(onboarding, "call", return_value=(200, {})) as call:
+            onboarding.main(["--token-file", str(tok), "override", "j", "--reason", "r", "--force"])
+        self.assertEqual(
+            call.call_args.args[4],
+            {"job": "j", "reason": "r", "deliver": False, "charge": "none", "force": True},
+        )
+        with mock.patch.object(onboarding, "call") as call, self.assertRaises(SystemExit):
+            onboarding.main(
+                [
+                    *("--token-file", str(tok), "override", "j"),
+                    *("--reason", "r", "--force", "--deliver"),
+                ]
+            )
+        call.assert_not_called()
+        self.failed_job()
+        self.answers["verify"] = [{"state": "verifying"}]
+        server = serve(
+            self.desk,
+            "127.0.0.1",
+            0,
+            token=TOKEN,
+            validator_hotkey=VALIDATOR.ss58_address,
+            verify=btauth.verify,
+            close_hour=lambda: None,
+        )
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_address[1]}/v1/operator/override"
+
+        def post(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(body).encode(),
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {TOKEN}"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:  # noqa: S310
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read() or b"{}")
+
+        body = {"job": "a1b2c3d4e5f6", "reason": REASON}
+        self.assertEqual(post({**body, "force": "yes"})[0], 400)
+        self.assertEqual(post({**body, "force": True, "deliver": True})[0], 400)
+        self.assertEqual(self.desk.overrides, {})
+        code, out = post({**body, "force": True})
+        self.assertEqual((code, out["state"], out["force"]), (200, "verify", True))
+
+
 class TestPublished(_OverrideRig):
     def test_the_report_publishes_it_and_recompute_agrees(self) -> None:
         self.failed_job()
@@ -464,6 +641,30 @@ class TestPublished(_OverrideRig):
         row["override"]["score"] = 3
         self.assertNotEqual(recompute(tampered)["mismatches"], [])
         self.assertTrue(any('"event":"override"' in x for x in self.logs))
+
+    def test_a_forced_pass_is_published_as_forced_and_recomputes(self) -> None:
+        self.failed_job()
+        self.answers["verify"] = [FORCED]
+        self.desk.override("a1b2c3d4e5f6", REASON, force=True)
+        self.step()
+        self.reviewer.vote("a1b2c3d4e5f6", 2)
+        self.run_to("a1b2c3d4e5f6", "done")
+        tmp = Path(self.tmp.name) / "reports"
+        ledger = Ledger(report_dir=tmp)
+        for o in self.ledger.outcomes:
+            ledger.add(
+                JobOutcome(**{k: v for k, v in o.__dict__.items() if k not in ("s", "w", "parts")})
+            )
+        rep = ledger.report(
+            self.desk.now_ms(), {A: 1}, owner_hotkey=B, admitted=[A], reachable=[A], eligible=[A]
+        )
+        passed = next(r for r in rep["jobs"] if r["job"] == "a1b2c3d4e5f6" and r["kind"] == "pass")
+        self.assertEqual(
+            (passed["override"]["forced"], passed["override"]["errors"], passed["s"]),
+            (True, ["W0746", "W0812"], 0.65),
+        )
+        again = recompute(json.loads((tmp / f"hour-{rep['hour']}.json").read_text()))
+        self.assertEqual((again["mismatches"], again["differences"]), ([], []))
 
     def test_the_points_follow_the_judges_scale(self) -> None:
         self.assertEqual(OVERRIDE_VALUES, V_MAP)

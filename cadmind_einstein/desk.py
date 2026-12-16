@@ -376,6 +376,10 @@ OVERRIDE_TRIES = 6
 """how many verifications that failed on the platform's side an override asks before it ends
 refused"""
 OVERRIDE_REFUSALS = (400, 403, 404, 409, 410, 422)
+FORCED_NO_DELIVERY = (
+    "a forced override is never delivered: a design that does not verify clean is not handed to"
+    " a client"
+)
 """the platform's answers to an override call that are about the job, final: the override ends"""
 """an operator's reason for a refusal or a revocation, at most (characters)"""
 PENDING_MESSAGE = (
@@ -3633,7 +3637,13 @@ class Desk:
     # -- the operator's gate override (docs/GATE-OVERRIDE.md) --------------------------------------
 
     def override(
-        self, job_id: str, reason: str, *, deliver: bool = False, charge: str = "none"
+        self,
+        job_id: str,
+        reason: str,
+        *,
+        deliver: bool = False,
+        charge: str = "none",
+        force: bool = False,
     ) -> dict[str, Any]:
         """The operator's gate override of a client job its builder did sound work on and that
         failed the gate for a reason on the network's side (docs/GATE-OVERRIDE.md): its builder's
@@ -3643,9 +3653,17 @@ class Desk:
         (``none`` or ``meter``). The work goes on in the background (:meth:`_override_step`); this
         answers the override's record.
 
-        Refused: no reason; a charge without a delivery; a job with a pass in the record (409
-        ``already_passed``); a job still open here (409); no gate or timeout failure of a client
-        round its builder accepted (404); a validator that runs no judge (409 ``no_judge``).
+        ``force``: the platform verifies the version past its design's errors (``verified`` with
+        ``forced`` and the error codes it found), refusing only a version that built nothing for the
+        judge; the pass is recorded as usual and published with ``forced`` and the codes. A forced
+        override is never delivered: ``force`` with ``deliver`` is refused, and so is a later
+        ``deliver`` of it (409 ``forced``). Asked forced over an override that ended ``refused``
+        unforced, it is verified again, forced, with the new reason.
+
+        Refused: no reason; a charge without a delivery; a forced delivery; a job with a pass in
+        the record (409 ``already_passed``); a job still open here (409); no gate or timeout
+        failure of a client round its builder accepted (404); a validator that runs no judge (409
+        ``no_judge``).
         Asked again, it answers the same record (idempotent); a later ``deliver`` on an override
         that did not deliver hands it over then, and asking a delivered one again at another price
         is refused (409)."""
@@ -3657,13 +3675,17 @@ class Desk:
             raise DeskError("charge is none or meter")
         if charge != "none" and not deliver:
             raise DeskError("a price is for a delivery: add --deliver, or --charge none")
+        if force and deliver:
+            raise DeskError(FORCED_NO_DELIVERY)
         job_id = str(job_id or "")
         if not job_id:
             raise DeskError("an override names the job")
         with self._mut():
             rec = self.overrides.get(job_id)
             if rec is not None:
-                return self._override_again(rec, deliver=deliver, charge=charge)
+                return self._override_again(
+                    rec, deliver=deliver, charge=charge, force=force, reason=why
+                )
             if self.reviewer is None or not getattr(self.reviewer, "active", False):
                 raise DeskError(
                     "this validator runs no judge (--votes off): an override is judged",
@@ -3693,6 +3715,7 @@ class Desk:
                 "reason": why,
                 "deliver": bool(deliver),
                 "charge": charge,
+                "force": bool(force),
                 "state": "verify",
                 "asked_ms": now,
                 "next_ms": now,
@@ -3701,14 +3724,50 @@ class Desk:
             }
             self.overrides[job_id] = rec
             out = self._override_view(rec)
-        self._event("override", job_id, step="asked", hotkey=builder, deliver=bool(deliver))
-        self.log(f"job {job_id}: gate override asked by the operator ({builder}): {why}")
+        self._event(
+            "override",
+            job_id,
+            step="asked",
+            hotkey=builder,
+            deliver=bool(deliver),
+            force=bool(force),
+        )
+        self.log(
+            f"job {job_id}: gate override{' (forced)' if force else ''} asked by the operator"
+            f" ({builder}): {why}"
+        )
         return out
 
-    def _override_again(self, rec: dict[str, Any], *, deliver: bool, charge: str) -> dict[str, Any]:
+    def _override_again(
+        self,
+        rec: dict[str, Any],
+        *,
+        deliver: bool,
+        charge: str,
+        force: bool = False,
+        reason: str = "",
+    ) -> dict[str, Any]:
         """Inside a mutation: an override asked again. The same ask answers its record; a delivery
         asked of an override that did not deliver is handed over now (or once it is recorded); a
-        delivery asked again at another price is refused."""
+        delivery asked again at another price is refused; a delivery of a forced override is
+        refused; a forced ask over an override refused unforced verifies it again, forced."""
+        if deliver and rec.get("force"):
+            raise DeskError(FORCED_NO_DELIVERY, 409, "forced")
+        if force and not rec.get("force") and rec.get("state") == "refused":
+            # refused unforced (its design's errors): the owner pays it past them -- verified again
+            now = self.now_ms()
+            rec.update(
+                force=True,
+                reason=reason or rec["reason"],
+                state="verify",
+                next_ms=now,
+                tries=0,
+                why="",
+                forced_ms=now,
+            )
+            rec.pop("ended_ms", None)
+            self._event("override", str(rec["job"]), step="asked", force=True)
+            return {**self._override_view(rec), "again": True}
         if deliver and rec.get("state") == "deliver-refused":
             # the platform refused the delivery (the price not covered, the job changed): asked
             # again, at the price asked now
@@ -3813,9 +3872,10 @@ class Desk:
         only the guard is skipped): ``verifying`` while it runs, then ``verified`` with the
         version's facts -- queued for the normal vote -- or ``refused``."""
         rec = self.overrides[job_id]
-        got = self._override_call(
-            job_id, {"action": "verify", "reason": rec["reason"], "hotkey": rec["hotkey"]}
-        )
+        body = {"action": "verify", "reason": rec["reason"], "hotkey": rec["hotkey"]}
+        if rec.get("force"):
+            body["force"] = True
+        got = self._override_call(job_id, body)
         if got is None:
             return
         state = str(got.get("state") or "")
@@ -3837,10 +3897,20 @@ class Desk:
         if not version["digest"]:
             self._override_later(job_id, "the platform named no digest of the verified version")
             return
+        forced = got.get("forced") is True
+        if forced and not rec.get("force"):
+            # a version verified past its errors that this override never asked to force
+            self._override_end(job_id, "refused", "the platform forced a verification not forced")
+            return
+        errors = got.get("errors")
         with self._mut():
             rec = self.overrides[job_id]
             rec.update(version)
             rec["tests"] = got.get("tests")
+            if forced:
+                # paid past failing checks (a forced ask the platform verified clean is not)
+                rec["forced"] = True
+                rec["errors"] = sorted({str(e) for e in errors}) if isinstance(errors, list) else []
             rec["state"], rec["next_ms"], rec["tries"], rec["why"] = "judging", self.now_ms(), 0, ""
         self.reviewer.enqueue(job_id, rec["hotkey"])
         self._event(
@@ -3849,6 +3919,8 @@ class Desk:
             step="verified",
             digest=version["digest"],
             release=version["release"],
+            forced=forced,
+            errors=list(rec.get("errors") or []),
         )
 
     def _override_judged(self, job_id: str) -> None:
@@ -3908,6 +3980,10 @@ class Desk:
                     "deliver": bool(rec.get("deliver")),
                     "at_ms": now,
                 }
+                if rec.get("forced"):
+                    # paid past failing checks: the record says so, with what they found
+                    facts["forced"] = True
+                    facts["errors"] = list(rec.get("errors") or [])
                 o = JobOutcome(
                     job=job_id,
                     hotkey=hk,

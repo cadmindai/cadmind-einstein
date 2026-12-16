@@ -11,6 +11,7 @@
     cadmind-einstein-operator ... weight-ramp [--days N] [--end] [--restart]
     cadmind-einstein-operator ... void JOB [JOB ...] --reason "WHY" [--kind reject|copy|gate]
     cadmind-einstein-operator ... override JOB --reason "WHY" [--deliver [--charge none|meter]]
+    cadmind-einstein-operator ... override JOB --reason "WHY" --force
 
 ``pending`` lists the key requests (hotkey, coldkey, first and last ask, client address, the miner's
 note, its place on the waitlist); ``approve`` lets the hotkey's next ``agent_key`` call take its own
@@ -36,8 +37,11 @@ whole record); ``override`` is the gate override of ONE failed job whose builder
 platform, judged by the normal vote and recorded as a pass worth the judge's value, its gate
 failures void; ``--deliver`` then hands it to the client, flagged as not passed by the final gate,
 at the price ``--charge`` (``none``, the default, or ``meter``: what the job's own meters had taken
-before they were refunded). It runs in the background: the same command asked again says where it
-stands. An
+before they were refunded); ``--force`` pays it past failing checks: the platform verifies the
+version past its design's errors (refusing only one that built nothing for the judge), the judge
+votes as usual and the pass is published with ``forced`` and the error codes; a forced override is
+never delivered (``--force --deliver`` is refused, and so is a later ``--deliver``). It runs in the
+background: the same command asked again says where it stands. An
 approved miner still passes the entry test once before any job or weight, while the lanes are
 closed. The token file (the validator's ``--token-file``, mode 0600) is read, never printed.
 """
@@ -153,6 +157,14 @@ def parser() -> argparse.ArgumentParser:
         default="none",
         help="the delivery's price: nothing (default) or what the job's meters had taken",
     )
+    p.add_argument(
+        "--force",
+        action="store_true",
+        help=(
+            "pay it past failing checks: verified past its design's errors, judged and published "
+            "as forced with their codes; never delivered (not with --deliver)"
+        ),
+    )
     p = sub.add_parser("launch-equal", help="the launch rule: on, off, or its status")
     p.add_argument("switch", choices=("on", "off", "status"))
     p = sub.add_parser(
@@ -231,13 +243,15 @@ def main(argv: list[str] | None = None) -> int:
     elif a.command == "override":
         if a.charge != "none" and not a.deliver:
             raise SystemExit("--charge is the price of a delivery: add --deliver")
-        code, out = call(
-            a.validator,
-            token,
-            "POST",
-            "/v1/operator/override",
-            {"job": a.job, "reason": a.reason, "deliver": a.deliver, "charge": a.charge},
-        )
+        if a.force and a.deliver:
+            raise SystemExit(
+                "--force is never delivered: a design that does not verify clean is not handed to"
+                " a client"
+            )
+        body = {"job": a.job, "reason": a.reason, "deliver": a.deliver, "charge": a.charge}
+        if a.force:
+            body["force"] = True
+        code, out = call(a.validator, token, "POST", "/v1/operator/override", body)
     elif a.command == "approve":
         code, out = call(a.validator, token, "POST", "/v1/operator/approve", {"hotkey": a.hotkey})
     else:
