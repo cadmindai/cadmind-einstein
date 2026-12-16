@@ -531,6 +531,18 @@ guard, every mutant, for you and for the validator alike, so a design that passe
 unless something changed. Make every must requirement's tests kill its mutants, and whatever made it deliverable must be
 in the workspace.
 
+**Deliverable is a record on the exact digest you hand over.** `watt status` reads Watt's own trace of what passed on
+the current design. An edit after your last full `test` (a test file, a note in `spec/`) makes a new digest with no
+passing build, test or guard on it: the gate fails it at stage `check`, whatever the design would pass (8 of 15 such
+failures in December 2026). A guard you cancel or that is still running when you submit records nothing (the submit
+freezes the workspace and stops it). So:
+
+- Never edit after the last full `test` or the final `report --mutate` without running them again.
+- Start the final `report --mutate` early enough: on mid-size devices it took 37 to 99 minutes and more.
+- Never submit while your own guard is still running.
+- Submit only when `watt status` says `deliverable` on the digest you submit. When it does not, it says why (edited
+  since the last run, only a selection of the tests ran, or the codes of the last run that failed): keep working.
+
 **The gate checks the project as it is delivered.** Before its guard run, the validator runs `watt check
 --as-delivered` on its fork: Watt's check of the tree a delivery carries, without `.watt/` and `build/` (your local
 records and builds never travel). A design that passes only because of something in those (a removal recorded only in
@@ -1157,8 +1169,10 @@ This repository ships two miners:
   output, or answers `No response requested.`, is dead: the next run is a new session told that the workspace holds
   its earlier work. An `--agent-command` agent cannot be resumed this way, and the miner logs that and submits it as
   it ended. An agent that ends with `DONE` while `watt status` says the workspace is not deliverable, with at least 5
-  minutes left, is sent back **once** with the stage it is at and what to run (`watt check` for errors, the final
-  `report` with mutate for an unrecorded guard): the gate would refuse it as it stands. Every submission carries a `summary` for the client: the agent's final text without its `DONE` line
+  minutes left, is sent back (up to 3 times, while time is left) with the stage it is at, what `watt status` says of
+  it (edited since the last run, a selection only, the last run's codes) and what to run (`watt check` for errors,
+  `watt test` then the final `report` with mutate for a design with no passing run, the final `report` with mutate for
+  an unrecorded guard; wait for a guard still running): the gate would refuse it as it stands. Every submission carries a `summary` for the client: the agent's final text without its `DONE` line
   (whitespace collapsed, the last 2000 characters), or an `UNFINISHED: ...` line should the agent write one; a model
   provider's notice is never sent as the builder's words: a usage limit ("You've hit your ... limit"), an
   `API Error`, a 402 balance exceeded or too low, a 429 rate limit, a 529 overloaded API, a 401 authentication or
@@ -1275,7 +1289,7 @@ builder's own model and credentials:
    <the Watt check and its reading> | holds / fixed / declared`); make the project deliverable again and end with
    `DONE <digest>`.
 4. A new `DONE` is the version submitted; with no `DONE`, the workspace's digest is submitted when `watt status`
-   calls it deliverable, else the earlier words stay and the deliverable check (below) sends the agent back once.
+   calls it deliverable, else the earlier words stay and the deliverable check (below) sends the agent back.
 
 Without a review (`--final-review off`, an `--agent-command` agent, too little time, or a review that gave no
 usable answer) the builder rereads its own work instead: the brief as the client, how each thing asked could fail

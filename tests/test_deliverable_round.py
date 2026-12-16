@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from typing import Any
 
-from cadmind_einstein.agent_miner import Build, deliverable_round
+from cadmind_einstein.agent_miner import DELIVERABLE_CHECKS, Build, deliverable_round
 
 
 class DeliverableRoundTests(unittest.TestCase):
@@ -61,11 +61,25 @@ class DeliverableRoundTests(unittest.TestCase):
         self.assertIn("sha256:bb", got.text)
         self.assertIn("deliverable after 1 correction(s)", logs[-1])
 
-    def test_it_runs_at_most_once(self) -> None:
+    def test_it_keeps_sending_the_builder_back_up_to_its_limit(self) -> None:
         _, notes, logs, made = self._run([{"deliverable": False, "stage": "test"}])
-        self.assertEqual(made, 1)
+        self.assertEqual(made, DELIVERABLE_CHECKS)
         self.assertIn("guard is not recorded", notes[0])
+        self.assertIn("wait for it (`watt_wait`)", notes[0])
         self.assertIn("handed over as it is (stage test)", logs[-1])
+
+    def test_watt_s_own_words_on_the_record_are_passed_on(self) -> None:
+        edited = {"say": "edited since the last run: build and test again", "last": None}
+        _, notes, _, _ = self._run(
+            [{"deliverable": False, "stage": "check", "not_run": edited}, {"deliverable": True}]
+        )
+        self.assertIn("stage `check`: edited since the last run: build and test again)", notes[0])
+        self.assertIn("No passing build or test is recorded on this digest", notes[0])
+        refused = {"command": "report --mutate", "codes": ["W0822", "W0825"], "musts": ["grip"]}
+        _, notes, _, _ = self._run(
+            [{"deliverable": False, "stage": "test", "refused": refused}, {"deliverable": True}]
+        )
+        self.assertIn("its last report --mutate failed (W0822, W0825)", notes[0])
 
     def test_no_time_left_hands_over(self) -> None:
         got, notes, _, made = self._run([{"deliverable": False, "stage": "none"}], left_s=200.0)

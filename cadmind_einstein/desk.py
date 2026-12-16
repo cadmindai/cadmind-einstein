@@ -502,17 +502,45 @@ mutants reached it)."""
 
 _STAGE_WORDS = {
     "none": "the design has errors",
-    "check": "the design passes its checks, but no build passed on it",
-    "build": "the design builds, but its tests did not pass on it",
-    "test": "its tests pass, but no guard is recorded for this design",
+    "check": "its checks pass, but no passing build or test is recorded on the handed-over design "
+    "(an edit after its last build and test leaves none, as does a last run that failed)",
+    "build": "the handed-over design builds, but no passing run of all its tests is recorded on it",
+    "test": "its tests pass, but no clean mutation guard is recorded on the handed-over design",
 }
-"""What a stage means when ``watt status`` stops there: the furthest step passed on this digest."""
+"""What a stage means when ``watt status`` stops there: the furthest step Watt's own record (its
+trace) shows passed on this exact digest. It measures what was recorded, not what the design could
+do: a design edited after its last run has no record, whatever it would pass."""
+
+
+def _record_words(status: Mapping[str, Any]) -> tuple[str, list[str], dict[str, Any]]:
+    """What Watt's status adds to its stage, from its trace (a Watt from 2026-12 on; an older one
+    says none of it): the design was edited after its last run (``not_run``), only a selection of
+    its tests ran on it (``selected_only``), or the last whole run on it failed (``refused``: its
+    command and codes, and the musts its guard caught). The words, the codes, the cause's fields."""
+    gone = status.get("not_run")
+    if isinstance(gone, Mapping) and gone.get("say"):
+        return f"; Watt: {' '.join(str(gone['say']).split())[:200]}", [], {"edited": True}
+    only = status.get("selected_only")
+    if only:
+        return f"; Watt: {' '.join(str(only).split())[:200]}", [], {"selected_only": True}
+    refused = status.get("refused")
+    if not isinstance(refused, Mapping):
+        return "", [], {}
+    command = " ".join(str(refused.get("command") or "run").split())[:40]
+    codes = [str(c) for c in refused.get("codes") or [] if isinstance(c, str) and c][:8]
+    musts = [str(m) for m in refused.get("musts") or [] if isinstance(m, str) and m][:8]
+    verb = "refused" if "--mutate" in command else "failed"
+    words = f"; its last {command} {verb}" + (f": {', '.join(codes)}" if codes else "")
+    words += f" ({', '.join(f'R.{m}' for m in musts)})" if musts else ""
+    return words, codes, {"refused": command}
 
 
 def _not_deliverable(run: Mapping[str, Any], status: Mapping[str, Any]) -> dict[str, Any]:
     """Why the miner's own record is not deliverable, from the ``watt status`` run itself: its
-    stage, and the codes of the errors it reports, with what the first of them found. All of it is
-    what the miner's own ``watt status`` says, so nothing of the validator's guard is in it."""
+    stage, and the codes of the errors it reports, with what the first of them found; then what
+    Watt's record says beyond the stage (:func:`_record_words`): an edit after the last run, a
+    selection only, or the codes of the last run that failed. All of it is what the miner's own
+    ``watt status`` says, so nothing of the validator's guard is in it."""
     stage = str(status.get("stage") or "none")
     errors = [
         d
@@ -525,7 +553,10 @@ def _not_deliverable(run: Mapping[str, Any], status: Mapping[str, Any]) -> dict[
         words += f": {', '.join(codes[:8])}"
         found = " ".join(str(errors[0].get("found") or "").split())
         words += f" ({found[:200]})" if found else ""
-    return {"error": words, "cause": {"stage": stage, "codes": codes[:8]}}
+    more, recorded, cause = _record_words(status) if stage != "none" else ("", [], {})
+    words += more
+    codes += [c for c in recorded if c not in codes]
+    return {"error": words, "cause": {"stage": stage, "codes": codes[:8], **cause}}
 
 
 def _not_reproduced(unproven: Mapping[str, Any]) -> dict[str, Any]:

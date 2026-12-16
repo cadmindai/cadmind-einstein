@@ -272,14 +272,36 @@ class TestGateKeepsItsCause(_Cases):
 
     def test_a_design_stopped_early_says_how_far_it_got(self) -> None:
         for job, stage, said in (
-            ("w2", "check", "no build passed"),
-            ("w3", "build", "its tests did not pass"),
-            ("w4", "test", "no guard is recorded"),
+            ("w2", "check", "no passing build or test is recorded on the handed-over design"),
+            ("w3", "build", "no passing run of all its tests is recorded on it"),
+            ("w4", "test", "no clean mutation guard is recorded"),
         ):
             with self.subTest(stage=stage):
                 r = self.failed(job, stage=stage)
                 self.assertIn(said, r["why"])
                 self.assertEqual(r["cause"], {"stage": stage, "codes": []})
+
+    def test_watt_s_record_of_the_design_is_carried_into_the_why_and_the_cause(self) -> None:
+        edited = {"say": "edited since the last run: build and test again", "last": None}
+        r = self.failed("w7", stage="check", status_extra={"not_run": edited})
+        self.assertIn("an edit after its last build and test leaves none", r["why"])
+        self.assertIn("; Watt: edited since the last run: build and test again", r["why"])
+        self.assertEqual(r["cause"], {"stage": "check", "codes": [], "edited": True})
+        refused = {"command": "report --mutate", "codes": ["W0822", "W0825"], "musts": ["grip"]}
+        r = self.failed("w8", stage="test", status_extra={"refused": refused})
+        self.assertIn(
+            "its tests pass, but no clean mutation guard is recorded on the handed-over design; "
+            "its last report --mutate refused: W0822, W0825 (R.grip)",
+            r["why"],
+        )
+        self.assertEqual(
+            r["cause"],
+            {"stage": "test", "codes": ["W0822", "W0825"], "refused": "report --mutate"},
+        )
+        only = "only a selection of the tests ran on this design (-k, --only, --part): run the whole set"  # noqa: E501
+        r = self.failed("w9", stage="check", status_extra={"selected_only": only})
+        self.assertIn(f"; Watt: {only}", r["why"])
+        self.assertEqual(r["cause"], {"stage": "check", "codes": [], "selected_only": True})
 
     def test_a_refused_guard_keeps_the_requirements_and_the_limit(self) -> None:
         hk, w = self.start("w5")

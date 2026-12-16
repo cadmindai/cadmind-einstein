@@ -173,6 +173,7 @@ class FakePlatform:
             report_limit=src.get("report_limit", ""),
             stage=src.get("stage", "check"),
             diagnostics=src.get("diagnostics", []),
+            status_extra=dict(src.get("status_extra", {})),
             as_delivered=src.get("as_delivered", []),
             host_refused=src.get("host_refused", ""),
             old_watt=src.get("old_watt", False),
@@ -251,6 +252,7 @@ class FakePlatform:
                     "stage": stage,
                     "digest": digest,
                     "guard_draw": draw if w["deliverable"] else None,
+                    **w.get("status_extra", {}),
                 },
             },
         }

@@ -30,7 +30,7 @@ The pass, inside the job's deadline:
    again, told that the workspace holds its delivered work;
 3. its answer: a new ``DONE <digest>`` is the version delivered; no ``DONE`` keeps the earlier
    words, with the workspace's digest when ``watt status`` calls it deliverable (the miner's
-   deliverable check, after the pass, sends it back once when it is not);
+   deliverable check, after the pass, sends it back when it is not);
 4. after the submit, the pass's own table (``## Final pass`` in DESIGN-NOTES.md) is read from the
    delivered project and counted (:func:`table_of`): what held, what was fixed, what was
    declared. It changes nothing delivered; it is the record.
@@ -79,7 +79,7 @@ PASS_MIN_S = 8 * 60
 SUBMIT_RESERVE_S = 3 * 60
 """always kept for the submit (the same as :data:`.self_review.SUBMIT_RESERVE_S`)"""
 HOLD_AFTER_S = 5 * 60
-"""kept after the pass, so the miner's deliverable check can still send the builder back once
+"""kept after the pass, so the miner's deliverable check can still send the builder back
 when the pass left the workspace undeliverable (its own minimum)"""
 RESERVE_MARGIN_S = 2 * 60
 RESERVE_MAX_SHARE = 0.2

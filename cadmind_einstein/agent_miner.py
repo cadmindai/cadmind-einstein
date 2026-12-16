@@ -350,10 +350,14 @@ lines from the model's current values (re-read them), never from an earlier plan
 5. Last, when nothing is left to change (prices, notes, tests and the review's fixes all done: \
 any edit after it needs the whole guard again, many minutes), after a passing scoped guard \
 (mutate with several `only`, one run) covering every must requirement: ONE `report` with mutate \
-(the full guard and the delivery's files in one run; `watt_wait` on it). If it warns of thinly \
-guarded musts, follow its one fix once: strengthen all the listed musts in one pass, check them \
-with the scoped guard it names, then run the `report` once more; that report's pass stands, \
-whatever it warns.
+(the full guard and the delivery's files in one run; `watt_wait` on it). It took 37 to 99 \
+minutes and more on mid-size devices: start it with at least that much `time_left`. Never edit \
+after the last full `test` or that report without running them again (an edit leaves the \
+version you hand over with no record), never end while your own guard runs, and end only when \
+`watt status` says deliverable on the digest you hand over; if it does not, keep working. \
+If it warns of thinly guarded musts, follow its one fix once: strengthen all the listed musts in \
+one pass, check them with the scoped guard it names, then run the `report` once more; that \
+report's pass stands, whatever it warns.
 Never weaken a test to pass. A change round (brief/change-*.md on a delivered project) is \
 delivered only when the whole project passes `watt status`: failures it inherits are part of the \
 job, and your time is only what `time_left` says. {questions}
@@ -1826,22 +1830,42 @@ def answers_round(
     return made
 
 
-DELIVERABLE_CHECKS = 1
+DELIVERABLE_CHECKS = 3
 """How many times the builder is sent back when it wrote ``DONE`` on a workspace ``watt status``
 does not call deliverable (a miner's ask, 2026-11-18: a W0210 error went to the gate with 67
-minutes left)."""
+minutes left). A version that is not deliverable always fails the gate, so the builder keeps
+working while time is left rather than hand it over (2026-12-16: 15 such hand-overs, most edited
+after their last run or handed over while their own guard still ran)."""
 DELIVERABLE_NOTE = """You ended with a DONE line, but `watt status` on your workspace says it is \
-not deliverable (stage `{stage}`). The validator's gate refuses it as it stands: the round is \
-lost, not marked down. {what} Fix that, make the project deliverable again (the scoped guard, \
-then the one final `report` with mutate, and `watt status` deliverable), then end with your final \
-lines for the client and the DONE line of the digest `watt status` reports. You have about \
-{minutes} minutes."""
+not deliverable (stage `{stage}`{said}). The validator's gate refuses it as it stands: the round \
+is lost, not marked down. {what} A guard still running records nothing: wait for it (`watt_wait`), \
+never DONE before it ends. Fix that, make the project deliverable again (the scoped guard, \
+then the one final `report` with mutate, no edit after it, and `watt status` deliverable), then \
+end with your final lines for the client and the DONE line of the digest `watt status` reports. \
+You have about {minutes} minutes."""
 DELIVERABLE_WHAT = {
     "none": "`watt check` lists the errors.",
-    "check": "Nothing is built or tested on this digest: `watt build`, then `watt test`.",
-    "build": "Its tests have not run on this digest: `watt test`.",
+    "check": "No passing build or test is recorded on this digest (an edit after the last run "
+    "leaves none): `watt test`, then the final `report` with mutate.",
+    "build": "No passing run of all its tests is recorded on this digest: `watt test`.",
     "test": "Its guard is not recorded on this digest: the final `report` with mutate.",
 }
+
+
+def _watt_said(st: dict[str, Any]) -> str:
+    """What ``watt status`` adds to its stage (a Watt from 2026-12 on; an older one says none):
+    edited since the last run, only a selection ran, or the last whole run's refusal and its
+    codes; '' when it says none of it."""
+    for key in ("not_run", "selected_only"):
+        said = st.get(key)
+        said = said.get("say") if isinstance(said, dict) else said
+        if isinstance(said, str) and said:
+            return f": {' '.join(said.split())[:200]}"
+    refused = st.get("refused")
+    if isinstance(refused, dict):
+        codes = ", ".join(str(c) for c in (refused.get("codes") or [])[:8])
+        return f": its last {refused.get('command')} failed" + (f" ({codes})" if codes else "")
+    return ""
 
 
 def deliverable_round(
@@ -1884,6 +1908,7 @@ def deliverable_round(
             made += 1
             note = DELIVERABLE_NOTE.format(
                 stage=stage,
+                said=_watt_said(st),
                 what=DELIVERABLE_WHAT.get(stage, DELIVERABLE_WHAT["none"]),
                 minutes=max(1, int(left // 60)),
             )
@@ -1891,8 +1916,9 @@ def deliverable_round(
             if stopped:
                 got.cancelled = True
                 break
-            if _DONE.search(text):
-                got.text = text
+            if not _DONE.search(text):
+                break  # the builder ended without a new DONE: its earlier words stand
+            got.text = text
     except Exception as e:  # noqa: BLE001 -- the check is the builder's own help, never its end
         log(f"{job}: deliverable check: skipped: {type(e).__name__}: {str(e)[:200]}")
     return made
