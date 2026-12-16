@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.54] - 2026-12-16
+
 ### Changed
 
 - **Client jobs rotate among the top three.** A client job no longer goes to the single best-rated free miner: it
