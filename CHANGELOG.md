@@ -7,6 +7,19 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.53] - 2026-12-16
+
+### Changed
+
+- **The gate says what it measured.** A failure at stage `check` now reads that no passing build or test is
+  recorded on the handed-over design (an edit after the last run causes this), not "no build passed". The why
+  carries Watt's facts when it gives them: `cause.codes` holds the guard's refusal codes, and `cause.refused`,
+  `cause.edited` or `cause.selected_only` say which case it was. The gate's logic and budget are unchanged.
+- **The reference miner never hands over an undeliverable design.** Its prompt and MINER.md ask it to start the
+  full `report --mutate` early (37 to 99+ minutes on large devices), never to edit after its last full run without
+  running again, never to end while its own guard runs, and to end only when `watt status` says deliverable on the
+  final design. It gets up to 3 deliverable checks (was 1), so it is sent back while time is left.
+
 ## [0.6.52] - 2026-12-16
 
 ### Added
