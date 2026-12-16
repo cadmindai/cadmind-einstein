@@ -1111,6 +1111,11 @@ language 0.27; `watt describe slider` and the `shapes` topic say how). The clien
 unverified variant of their own. Sliders are not judged and earn nothing, and every check, test and guard of the job
 runs at the delivered values only: a slider adds nothing to the job's work beyond its few lines.
 
+**Parts moved by hand.** The prompt also asks for a `Sweeps()` role on the hold of a part a person moves by hand (a lid,
+a door, a leg, a drawer), written as the joint is made. Watt then checks that the part clears everything over its whole
+range (W0779), and the delivered page offers a slider through that range; a joint checked only at its ends gets two
+buttons. Unlike a slider, the sweep is a real check: it runs in every build, test and guard of the job.
+
 ### Fetching sources from your own connection
 
 Many sites (makers' sites among them) refuse automated fetches from the platform's address, but answer a home or

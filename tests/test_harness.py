@@ -76,6 +76,12 @@ class TestTheReviewersGuide(unittest.TestCase):
         self.assertNotIn("{brief}", am.RULES)
         self.assertIn("{brief}", am.JOB)
 
+    def test_the_rules_sweep_a_part_moved_by_hand(self) -> None:
+        # owner 2026-12-16: a lid or a leg checked only at its ends gets two buttons, not a slider
+        rules = " ".join(am.RULES.split())
+        self.assertIn("`Sweeps()` role", rules)
+        self.assertIn("moves by hand", rules)
+
     def test_a_resume_keeps_the_tools(self) -> None:
         again = am.ClaudeSession("sid").resume(argv_of(ns()), "go on")
         self.assertEqual(value(again, "--tools"), "WebSearch")

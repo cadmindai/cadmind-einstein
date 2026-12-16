@@ -336,7 +336,10 @@ or a listing you fetched; never a guess -- leave it out when unknown. The client
 Where the client fixed no size, or a choice of bought part could be theirs (a width, a screw \
 length), declare it as a slider they may change after delivery (`spec/sliders.toml`, `S.<id>` in \
 part code; `watt describe slider`): a few at most, never a fit or a value the client gave; skip it \
-when short of time.
+when short of time. A part a person moves by hand (a lid, a door, a leg, a drawer): give its \
+hold a `Sweeps()` role as you make the joint (`roles` topic), so Watt checks it clears \
+everything over its whole range and the client can move it with a slider, not only between \
+its ends.
 4. Self-review, looking first: `watt` render, then `view_image` each picture of the WHOLE device \
 (you have not seen it until you do; one render, before step 5). Write in DESIGN-NOTES.md what its \
 buyer would object to on sight -- a square block where a hand, a face or a pocket goes, a part \

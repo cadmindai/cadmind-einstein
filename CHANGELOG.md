@@ -7,6 +7,13 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **The reference miner sweeps the parts a person moves by hand.** Its prompt asks for a `Sweeps()` role on the hold
+  of a lid, a door, a leg or a drawer, written as the joint is made: Watt checks the part clears everything over its
+  whole range (W0779), and the client's delivered page can move it with a slider rather than two buttons. A real
+  check, run in every build, test and guard of the job. `docs/MINER.md` says the same.
+
 ## [0.6.56] - 2026-12-16
 
 ### Fixed
