@@ -173,6 +173,32 @@ class TestMinerQuota(unittest.TestCase):
         self.assertIn(A[:10], refused[0])
         self.assertIn("q1", refused[0])
 
+    def test_a_miner_whose_storage_is_full_is_held_off_and_grants_go_on(self) -> None:
+        """2026-12-16: Watt's 429 ``agent_quota`` (the miner's account at its byte ceiling) read
+        as the validator's rate: every grant paused and the job went back to the same miner."""
+        full = PlatformError(
+            "this account's workspaces hold 2937 MB; 122 MB more is over its ceiling (3000 MB)",
+            429,
+            "agent_quota",
+        )
+        grant = self.p.grant
+
+        def refuse_a(hotkey: str, **kw: Any) -> str:
+            if hotkey == A:
+                self.p._count("grant", hotkey)
+                raise full
+            return grant(hotkey, **kw)
+
+        self.p.grant = refuse_a  # type: ignore[method-assign]
+        self.b.desk.create({"job": "f1", "brief": "A wall hook.", "prefer": A})
+        self.b.tick()  # A is refused: held off, the job queued again, no pause on grants
+        self.assertEqual(self.b.desk.status("f1")["state"], "queued")
+        self.assertLessEqual(self.b.desk._grant_pause_ms, self.clock.t * 1000)
+        self.b.tick()
+        self.assertEqual(self.b.holder("f1"), B)
+        self.assertNotIn(A, self.b.desk._sweep)  # not a quota of open workspaces: nothing swept
+        self.assertEqual(grants_to(self.p, A), 1)
+
     def test_a_miner_at_its_quota_with_no_live_work_here_has_its_lost_grants_swept(self) -> None:
         # two workspaces granted to A for work this validator no longer tracks (answers lost)
         lost = [self.p.grant(A, brief="A wall hook.", name=f"old{i}") for i in range(2)]

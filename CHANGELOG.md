@@ -7,6 +7,14 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A miner whose storage is full no longer stalls a job.** The platform's 429 `agent_quota` (the miner's account
+  at its ceiling of workspaces or bytes) is a refusal about the miner, like `miner_job_quota`: the miner gets no job
+  for `MINER_COOL_S` and the job goes to another miner on the next tick. It was read as the validator's own rate,
+  which paused every grant for a minute and offered the job to the same full miner again, backing off up to ten
+  minutes between tries.
+
 ## [0.6.55] - 2026-12-16
 
 ### Added
