@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.50] - 2026-12-16
+
 ### Added
 
 - **The operator's gate override** (`cadmind-einstein-operator override JOB --reason WHY [--deliver [--charge
