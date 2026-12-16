@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.52] - 2026-12-16
+
 ### Added
 
 - **The operator's rejudge** (`cadmind-einstein-operator rejudge JOB [JOB ...] --reason WHY`,
