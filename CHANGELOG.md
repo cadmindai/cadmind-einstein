@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.56] - 2026-12-16
+
 ### Fixed
 
 - **A miner whose storage is full no longer stalls a job.** The platform's 429 `agent_quota` (the miner's account

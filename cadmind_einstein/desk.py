@@ -290,9 +290,9 @@ MINER_QUOTA = "miner_job_quota"
 """the platform's code for a grant refused because the miner holds its cap of open job workspaces"""
 HOTKEY_NETWORK = "hotkey_network"
 MINER_STORAGE = "agent_quota"
-"""the platform's code (Watt's, passed through) for a grant refused because the miner's account is at
-its ceiling of workspaces or bytes: the miner's, never the validator's rate (2026-12-16: read as a
-rate, it paused every grant and the job was offered to that same full miner again and again)"""
+"""the platform's code (Watt's, passed through) for a grant refused because the miner's account is
+at its ceiling of workspaces or bytes: the miner's, never the validator's rate (2026-12-16: read as
+a rate, it paused every grant and the job was offered to that same full miner again and again)"""
 MINER_REFUSALS = (MINER_QUOTA, SUSPENDED, NOT_LINKED, HOTKEY_NETWORK, MINER_STORAGE)
 """grant refusals about the MINER, not the job: the miner is held off (:data:`MINER_COOL_S`) and
 the job goes to another miner on the next tick (:meth:`Desk._grant_refused`)"""
