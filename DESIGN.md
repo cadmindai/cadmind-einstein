@@ -308,7 +308,7 @@ weight points = outcome x size;  rating points = outcome
   steer its own fake client's job to itself.
 - Every hourly report names the einstein version that computed it and publishes the rule's numbers (`constants`: the
   window, how long an outcome is kept, the points of every event, the rating's padding and threshold, the router's
-  numbers); the code is that version's `scoring.py`.
+  numbers: `trial_every`, `record_jobs` and `top`); the code is that version's `scoring.py`.
 
 **Two values per event.** Every outcome is read as one event, and an event is worth two numbers: **rating points**
 (the miner's standing) and **weight points** (its pay). On a client job the two are the points above, the weight
@@ -435,10 +435,12 @@ scratch, throwing the first builder's work away; after two or four tries the job
   Improvement jobs (section 14) take their place once the lanes are open.
 - **Available** = admitted, holds a live key, polled `work` in the last 60 s, holds no job, not blocked, registered.
 - **Router.** A client job goes to the miner its claim prefers (`prefer`: the builder of the version a later round
-  continues) if it is available; else to the **best record** among the available miners -- points per job over the last 7 days, a miner with fewer
-  than 10 jobs read as if the missing ones were unrated (0.5) -- and, **every fifth client assignment**, to the one
-  that has **waited longest** whatever its record, so a newcomer gets real jobs to make a record on. Equal records
-  fall to the longest wait; equal waits are drawn at random. The wait is the owner's: a coldkey's clock is the latest
+  continues) if it is available; else to the one that has **waited longest among the top three by record** -- the
+  three available miners with the best record (points per job over the last 7 days, a miner with fewer than 10 jobs
+  read as if the missing ones were unrated, 0.5), with every miner tied with the third's record -- so the best miners
+  take turns and no single one gets every client job; and, **every fifth client assignment**, to the one that has
+  **waited longest** of all whatever its record, so a newcomer gets real jobs to make a record on. Equal waits are
+  drawn at random. The wait is the owner's: a coldkey's clock is the latest
   of its hotkeys' (`free_ms`: when a miner's last client assignment ended -- its submit, its hand-back or its
   timeout; 0 before its first), so more hotkeys buy no more turns. A miner that hands a job back (rejects)
   restarts its clock at the hand-back. A client's cancel, a lapsed lease and a host block leave the clock as it was.
@@ -823,12 +825,16 @@ the dated weight. It moves instead, linearly, over **14 days**.
 
 - The candidates are the available miners of the production lane. With none free the job waits (the validator says
   so at most every 10 minutes).
-- Best rating first; equal ratings fall to the longest wait.
+- **The top three take turns.** The candidates are ranked by rating and the best three kept (every candidate tied
+  with the third's rating is kept too); the job goes to the one of them that has waited longest. Only client jobs
+  can earn an approval (1.0), so sending them all to the single best rating would feed its rating alone; in turn
+  among three, the next best can earn approvals too. The number is `ROUTE_TOP`, published as
+  `constants.router.top`.
 - **One client job in five** goes to the production miner that has waited longest, whatever its rating, so a miner
   just over the threshold gets work and can raise its rating. The counter (`trial_count`) is kept across restarts
   and counts the client assignments that are neither priority nor calibration.
 - A **priority** job (the claim's `priority`: the platform's word on the client's plan) always goes to the best
-  rating, and is outside the one-in-five rule.
+  rating (equal ratings: the longest wait), and is outside the one-in-five rule.
 - A calibration job goes to the longest wait. A claim's `prefer` is honoured only for a production miner.
 - **No production miner at all.** While no approved miner seen polling in the last 10 minutes has a production
   rating, a client job does not wait for a lane nobody is in: it goes to the highest-rated free approved miner

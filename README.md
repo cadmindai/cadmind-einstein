@@ -40,7 +40,7 @@ instead). Details in [Scoring and weights](#scoring-and-weights) and
 [`DESIGN.md`](DESIGN.md) section 5.
 
 **What miners earn.** Emissions, in proportion to their weight: the more client jobs they deliver that clients
-download or rate well, the more they earn. Jobs go to the free miner whose clients were best served, and every fifth one to the miner that waited longest, so a newcomer gets work to prove itself on. There are no benchmarks or synthetic
+download or rate well, the more they earn. Jobs go in turn among the three free miners whose clients were best served (to the one of them that waited longest), and every fifth one to the miner that waited longest, so a newcomer gets work to prove itself on. There are no benchmarks or synthetic
 tasks; every job is a real client's.
 
 **What miners pay for.** Their own model and agent usage (API or plan of their choice, under their provider's

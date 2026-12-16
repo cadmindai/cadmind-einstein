@@ -727,7 +727,7 @@ class TestDesk(unittest.TestCase):
         for hk, ms in clocks.items():
             self.desk.miners[{"A": A, "B": B, "C": C}[hk]].free_ms = ms
 
-    def test_the_router_gives_the_job_to_the_best_record_and_every_fifth_to_the_longest_wait(
+    def test_the_top_three_records_take_turns_and_every_fifth_job_goes_to_the_longest_wait(
         self,
     ) -> None:
         from cadmind_einstein.desk import Job
@@ -735,17 +735,28 @@ class TestDesk(unittest.TestCase):
         def routed() -> str:
             return self.desk.route(Job(job="x", brief="b")).hotkey  # type: ignore[union-attr]
 
-        self.poll(A, B, C)
+        self.reg.append(D)  # a fourth miner: three make the top, one stays out
+        self.desk.agent_key(D)
+        self.desk.miners[D].admitted = True
+        self.poll(A, B, C, D)
+        self.desk.miners[D].free_ms = 4000
         self.free_at(A=3000, B=1000, C=2000)
         self.assertEqual(routed(), B)  # equal records (none has a job): the longest wait
         now = self.desk.now_ms()
         for i in range(6):  # C's clients downloaded; B's rated it down
             self.ledger.add(passing(f"c{i}", C, ended_ms=now, signals=[{"kind": "download"}]))
             self.ledger.add(passing(f"b{i}", B, ended_ms=now, signals=[stars(1)]))
-        self.assertEqual(routed(), C)  # the best record, although B waited longer
-        self.desk.miners[C].job = "busy"  # C is at work: the next best
-        self.assertEqual(routed(), A)  # no job yet reads as unrated (0.5), above B's
+        # the top three records: C, then A and D unrated (0.5); B is fourth although it waited
+        # longest, and C waited longest of the three
+        self.assertEqual(routed(), C)
+        self.desk.miners[C].job = "busy"  # C is at work: B is in the top three of the free
+        self.assertEqual(routed(), B)
         self.desk.miners[C].job = ""
+        self.free_at(C=5000)  # C was served last: the turn goes round the top three
+        self.assertEqual(routed(), A)
+        self.free_at(A=6000)
+        self.assertEqual(routed(), D)
+        self.free_at(C=2000, A=3000)
         # every fifth client assignment goes to the longest wait, whatever the record
         self.desk.assigned[A] = 4
         self.assertEqual(routed(), B)

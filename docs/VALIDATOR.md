@@ -48,9 +48,10 @@ What the einstein validator runs ([`../DESIGN.md`](../DESIGN.md) sections 5 and 
 - A miner's **rating** is the rating points of its jobs that ended in the last 7 days over their number, fewer than
   10 jobs counted as 10 (the missing ones 0); at or above 0.4 it reads `production`, below it `improvement`. **With
   the lanes closed (the default) the rating and the lane are computed and published, and decide nothing.**
-- The next client job goes to the job's `prefer` miner if it is available, else to the available miner with the best
-  record (points per job over 7 days, padded to 10 jobs with unrated ones), and every fifth client assignment to the
-  one that has waited longest, by coldkey; a hand-back restarts that miner's clock. A client's
+- The next client job goes to the job's `prefer` miner if it is available, else to the one that has waited longest
+  among the three available miners with the best record (points per job over 7 days, padded to 10 jobs with unrated
+  ones; every miner tied with the third's record is in too), and every fifth client assignment to the one that has
+  waited longest of all, by coldkey; a hand-back restarts that miner's clock. A client's
   cancel, a lapsed lease and a host block leave it as it was.
 - **The gate checks the tree as delivered**: after the miner's `watt status` says deliverable, the validator runs
   `watt check --as-delivered` on its fork (no `.watt/`, no `build/`) before its guard run; errors fail the gate at
@@ -85,7 +86,8 @@ With the lanes open ([`../DESIGN.md`](../DESIGN.md) section 14):
 - **Router.** Candidates: available miners rated at or above 0.4. The claim's `prefer` is honoured only for a
   candidate. A claim with `priority: true` goes to the best rating and neither reads nor advances the one-in-five
   counter. A calibration job goes to the longest wait. Otherwise a persisted counter (`trial_count`) sends every
-  fifth assignment to the longest wait and the others to the best rating, ties to the longest wait. `GET
+  fifth assignment to the longest wait and the others to the longest wait among the top three ratings (every candidate
+  tied with the third's rating is in too; `constants.router.top` in the report). `GET
   /v1/capacity` counts production-lane miners. With no candidate free the job waits (`no production miner free`
   in the log, at most every 10 minutes).
 - **No production miner at all.** While no approved, keyed, unblocked, registered miner that polled in the last

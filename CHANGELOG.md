@@ -7,6 +7,17 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Client jobs rotate among the top three.** A client job no longer goes to the single best-rated free miner: it
+  goes to the one that has waited longest (the coldkey's clock, as before) among the three best-rated free
+  candidates, every candidate tied with the third's rating included. With the lanes open the candidates are the
+  free production miners, ranked by rating; with the lanes closed, the free admitted miners, ranked by record. Only
+  client jobs can earn an approval, so sending them all to the best rating fed that one rating alone. Unchanged: a
+  revision's `prefer`, calibration jobs and every fifth client assignment to the longest wait of all, a priority job
+  to the single best rating (outside the one-in-five counter), the no-production-miner fallback, and a job waiting
+  when no miner is free. The number is `scoring.ROUTE_TOP`, published in every report as `constants.router.top`.
+
 ## [0.6.53] - 2026-12-16
 
 ### Changed

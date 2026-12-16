@@ -188,32 +188,37 @@ class TestOpen(Lanes):
         self.tick()
         self.assertEqual(len([x for x in self.said if "no production miner free" in x]), 2)
 
-    def test_the_best_rating_first_and_equal_ratings_to_the_longest_wait(self) -> None:
+    def test_within_the_top_three_the_longest_wait_whatever_the_order_of_rating(self) -> None:
         self.rate(A, 10)  # 0.5
         self.rate(B, 12, 2)  # 6 / 14
         self.rate(C, 10)  # 0.5
         self.desk.miners[A].free_ms = 500
-        self.desk.miners[C].free_ms = 100  # waited longer than A
+        self.desk.miners[B].free_ms = 300
+        self.desk.miners[C].free_ms = 100  # waited longest
         self.poll()
         self.enqueue("j1")
         self.assertEqual(self.holder("j1"), C)
         self.enqueue("j2")
-        self.assertEqual(self.holder("j2"), A)
+        self.assertEqual(self.holder("j2"), B)  # the lowest rating of the three, next in line
         self.enqueue("j3")
-        self.assertEqual(self.holder("j3"), B)
+        self.assertEqual(self.holder("j3"), A)
 
     def test_one_job_in_five_goes_to_the_longest_wait_whatever_the_rating(self) -> None:
-        self.rate(A, 10, 0)  # 0.5: the best
-        self.rate(B, 8, 0)  # 0.4: just over the threshold
-        self.desk.miners[A].free_ms = 100
-        self.desk.miners[B].free_ms = 50  # never served: it has waited longest
-        self.poll(A, B)
+        self.rate(A, 10, 0)  # 0.5: the top three
+        self.rate(B, 20, 1)
+        self.rate(C, 20, 2)
+        self.rate(D, 8, 0)  # 0.4: just over the threshold, fourth
+        self.desk.miners[A].free_ms = 100  # the longest wait of the top three
+        self.desk.miners[B].free_ms = 200
+        self.desk.miners[C].free_ms = 300
+        self.desk.miners[D].free_ms = 50  # never served: it has waited longest
+        self.poll()
         got = []
         for i in range(5):
             self.enqueue(f"j{i}")
-            got.append(self.cancelled(f"j{i}"))
-            self.poll(A, B)
-        self.assertEqual(got, [A, A, A, A, B])  # the fifth: the longest wait
+            got.append(self.cancelled(f"j{i}"))  # a cancel keeps the place in the line
+            self.poll()
+        self.assertEqual(got, [A, A, A, A, D])  # the fifth: the longest wait, outside the top
         self.assertEqual(self.desk.trial_count, 5)
 
     def test_the_counter_is_kept_across_a_restart(self) -> None:
@@ -266,7 +271,7 @@ class TestOpen(Lanes):
         self.rate(A, 10)
         self.rate(B, 8)
         self.rate(C, 3)  # improvement lane
-        self.desk.miners[A].free_ms = 100
+        self.desk.miners[B].free_ms = 100  # A waited longer
         self.poll()
         self.enqueue("j1", prefer=C)
         self.assertEqual(self.holder("j1"), A)  # a client job only goes to the production lane
@@ -390,6 +395,120 @@ class TestOpen(Lanes):
         self.tick()
         # C is in the improvement lane: nobody that could take the job is left
         self.assertEqual(self.desk.jobs["j1"].result["label"], "declined")
+
+
+E = Keypair.create_from_uri("//Eve").ss58_address
+CALIBRATION = {"set": "s", "id": "1", "generator": "g"}
+
+
+class TopThree(Lanes):
+    """Five free candidates of distinct ratings (and records), A the best and E the last: a client
+    job goes to the longest wait among the top three (``ROUTE_TOP``), ties at the third all in.
+    Run with the lanes closed (by record) and open (by rating)."""
+
+    lanes = False
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.reg.append(E)
+        self.key(E)
+        if self.lanes:
+            self.desk.set_lanes_open(True)
+        for i, hk in enumerate((A, B, C, D, E)):
+            self.rate(hk, 20, i)  # 10 / (20 + i): 0.5, 0.476, 0.455, 0.435, 0.417
+            self.desk.miners[hk].admitted = True
+        self.wait(A=50, B=40, C=30, D=20, E=10)  # the lower the rating, the longer the wait
+        self.poll()
+
+    def wait(self, **clocks: int) -> None:
+        names = {"A": A, "B": B, "C": C, "D": D, "E": E}
+        for name, ms in clocks.items():
+            self.desk.miners[names[name]].free_ms = ms
+
+    def pick(self, **job: Any) -> str:
+        m = self.desk.route(Job(job="x", brief="b", **job))
+        assert m is not None
+        return m.hotkey
+
+    def served(self, hk: str) -> None:
+        """``hk``'s job ended: the back of the line."""
+        self.clock.t += 1
+        self.desk.miners[hk].free_ms = self.now()
+
+    def test_never_outside_the_top_three_and_the_longest_wait_among_them(self) -> None:
+        self.assertEqual(self.pick(), C)  # D and E waited longer, and are not in the top three
+
+    def test_repeated_jobs_go_round_the_top_three(self) -> None:
+        got = []
+        for _ in range(9):
+            hk = self.pick()
+            got.append(hk)
+            self.served(hk)
+        self.assertEqual(got, [C, B, A] * 3)
+
+    def test_a_busy_top_miner_lets_the_fourth_in(self) -> None:
+        self.desk.miners[A].job = "busy"
+        self.assertEqual(self.pick(), D)  # the top three of the free: B, C, D
+        self.desk.miners[D].job = "busy"
+        self.assertEqual(self.pick(), E)  # B, C, E
+
+    def test_a_tie_at_the_third_takes_in_every_tied_miner(self) -> None:
+        self.rate(C, 0, 1)  # C: 10 / 23, equal to D
+        self.assertEqual(self.pick(), D)  # A, B, C and D: D waited longest of them; E is out
+        self.rate(C, 0, 1)  # C under D: the top three are A, B, D
+        self.wait(D=60)
+        self.assertEqual(self.pick(), B)
+
+    def test_a_revision_still_goes_to_its_builder(self) -> None:
+        self.assertEqual(self.pick(prefer=D), D)
+
+    def test_a_calibration_job_still_goes_to_the_longest_wait_of_all(self) -> None:
+        self.assertEqual(self.pick(calibration=CALIBRATION), E)
+
+    def test_every_fifth_client_job_still_goes_to_the_longest_wait_of_all(self) -> None:
+        if self.lanes:
+            self.desk.trial_count = 4
+        else:
+            self.desk.assigned[A] = 4
+        self.assertEqual(self.pick(), E)
+        if self.lanes:
+            self.desk.trial_count = 5
+        else:
+            self.desk.assigned[A] = 5
+        self.assertEqual(self.pick(), C)
+
+    def test_no_miner_free_the_job_waits(self) -> None:
+        for hk in self.reg:
+            self.desk.miners[hk].job = "busy"
+        self.assertIsNone(self.desk.route(Job(job="x", brief="b")))
+
+
+class TestTopThreeClosed(TopThree):
+    def test_the_lanes_are_closed(self) -> None:
+        self.assertFalse(self.desk.lanes_open)
+        self.assertEqual(self.pick(), C)
+
+
+class TestTopThreeOpen(TopThree):
+    lanes = True
+
+    def test_a_priority_job_still_goes_to_the_best_rating_alone(self) -> None:
+        self.assertEqual(self.pick(priority=True), A)
+        self.desk.miners[A].job = "busy"
+        self.assertEqual(self.pick(priority=True), B)
+
+    def test_only_the_production_lane_is_in_the_top(self) -> None:
+        self.desk.miners[A].job = self.desk.miners[B].job = "busy"
+        self.rate(C, 0, 3)  # 10 / 25: on the threshold, still production
+        self.rate(D, 0, 10)  # 10 / 33: improvement
+        self.assertEqual(self.pick(), E)  # C and E; D is out of the lane
+        self.desk.miners[E].job = "busy"
+        self.assertEqual(self.pick(), C)
+
+    def test_with_no_production_miner_at_all_the_highest_rating_alone(self) -> None:
+        for i, hk in enumerate((A, B, C, D, E)):
+            self.rate(hk, 0, 10 + i)  # every rating under the threshold, A still the best
+        self.assertEqual(self.pick(), A)  # the fallback, unchanged: not the top three's turn
 
 
 class TestTheSwitch(Lanes):

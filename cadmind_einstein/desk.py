@@ -141,6 +141,7 @@ from .scoring import (
     CLIENT_SIGNALS,
     OFFER_SIGNALS,
     RAMP_DAYS,
+    ROUTE_TOP,
     THRESHOLD,
     TRIAL_EVERY,
     JobOutcome,
@@ -1006,6 +1007,15 @@ def _origins(seed: str, start: str, seeded: bytes, started: bytes) -> list[str]:
 
 def _hotkey(m: Miner) -> str:
     return m.hotkey
+
+
+def _top(pool: list[Miner], value: Callable[[Miner], float], n: int = ROUTE_TOP) -> list[Miner]:
+    """The ``n`` miners of ``pool`` with the highest ``value``, and every miner tied with the
+    ``n``-th's value: the router's top (:data:`.scoring.ROUTE_TOP`)."""
+    if len(pool) <= n:
+        return list(pool)
+    cut = sorted((value(m) for m in pool), reverse=True)[n - 1]
+    return [m for m in pool if value(m) >= cut]
 
 
 def _job_from(row: Mapping[str, Any]) -> Job:
@@ -4534,23 +4544,25 @@ class Desk:
         """One miner. An admission job: its own miner. A client job: an ADMITTED, available miner
         -- the miner ``job.prefer`` names (a revision's previous builder) if it is available; else
 
-        - **the best record**: the available miner whose clients were best served over the window
-          (:func:`.scoring.record`: points per job, a miner with few jobs read as unrated);
+        - **the top three by record, the longest wait among them**: the available miners are ranked
+          by record (:func:`.scoring.record`: points per job over the window, a miner with few jobs
+          read as unrated), the best :data:`.scoring.ROUTE_TOP` are kept (with every miner tied
+          with the third's record), and the job goes to the one of them that waited longest, so
+          the best miners take turns and no single one gets every client job;
         - **one job in** :data:`.scoring.TRIAL_EVERY` (every fifth client assignment, counted over
           all miners), **the longest wait** whatever the record, so a newcomer gets real jobs
           to make a record on. The wait is the owner's: a coldkey's clock is the latest of its
           hotkeys' (``free_ms``: when a miner's last client assignment ended, 0 before its
           first), so registering more hotkeys buys no more turns.
 
-        Equal records fall to the longest wait, and equal waits are drawn at random. A miner that
-        hands a job back restarts its clock at the hand-back. A job the operator tagged as
-        calibration (``job.calibration``) always goes to the longest wait: those briefs go round
-        in turn. Votes play no part. There is no team
+        Equal waits are drawn at random. A miner that hands a job back restarts its clock at the
+        hand-back. A job the operator tagged as calibration (``job.calibration``) always goes to
+        the longest wait: those briefs go round in turn. Votes play no part. There is no team
         miner: with no miner free the job waits in the queue -- never rejected for lack of miners
         -- until a miner is free or the client cancels.
 
         An improvement job: its own miner. **With the lanes open** a client job is routed by
-        :meth:`_route_open` instead: to the production lane, by rating."""
+        :meth:`_route_open` instead: to the production lane, the top three by rating."""
         free = self._available(job)
         if job.kind in ("admission", "improvement"):
             return next((m for m in free if m.hotkey == job.target), None)
@@ -4576,10 +4588,11 @@ class Desk:
         # record: every miner gets its share of them and is judged on similar
         # briefs, and the record decides only the clients' jobs. Every TRIAL_EVERY-th client
         # assignment, counted over all miners (kept across restarts), goes to the longest wait.
+        # The others go to the longest wait among the top ROUTE_TOP records (ties at the last
+        # place all in), so the best miners take turns.
         if not job.calibration and sum(self.assigned.values()) % TRIAL_EVERY != TRIAL_EVERY - 1:
             records = self.ledger.records(self.now_ms())
-            best = max(record_of(records, m.hotkey) for m in free)
-            free = [m for m in free if record_of(records, m.hotkey) == best]
+            free = _top(free, lambda m: record_of(records, m.hotkey))
         oldest = min(wait(m) for m in free)
         return self.rng.choice(sorted((m for m in free if wait(m) == oldest), key=_hotkey))
 
@@ -4597,10 +4610,12 @@ class Desk:
         - otherwise every :data:`.scoring.TRIAL_EVERY`-th assignment (``trial_count``, counted
           over the client assignments that are neither priority nor calibration, kept across
           restarts) goes to **the longest wait**, so a miner just over the threshold gets work;
-          the others to **the best rating**.
+          the others to **the longest wait among the top three ratings**: the best
+          :data:`.scoring.ROUTE_TOP` candidates by rating, with every candidate tied with the
+          third's rating, so the best miners take turns and no single one gets every client job.
 
-        Equal ratings fall to the longest wait (a coldkey's clock is the latest of its hotkeys'),
-        equal waits are drawn at random.
+        The wait is the owner's (a coldkey's clock is the latest of its hotkeys'); equal ratings
+        among a priority job's best fall to the longest wait; equal waits are drawn at random.
 
         **No production miner at all**: while no eligible miner (registered, approved, keyed,
         not blocked) seen polling in the last :data:`PRODUCTION_SEEN_S` has a production rating,
@@ -4663,7 +4678,7 @@ class Desk:
             return best(candidates)
         if job.calibration or self.trial_count % TRIAL_EVERY == TRIAL_EVERY - 1:
             return longest(candidates)
-        return best(candidates)
+        return longest(_top(candidates, rate))
 
     def tick(self) -> None:
         """Assign queued jobs, enforce the acceptance windows and deadlines, claim new jobs for

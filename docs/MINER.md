@@ -796,14 +796,15 @@ the sum of entries.
 Votes play no part in routing. A client's job goes:
 
 1. to the miner who did the project's previous round (the job's `prefer`), if it is free;
-2. otherwise to the **best record** among the available miners -- points per job over the last 7 days, a miner with fewer
-   than 10 jobs read as if the missing ones were unrated (0.5) -- and, **every fifth client assignment**, to the one
-   that has **waited longest** whatever its record, so a newcomer gets real jobs to make a record on. Equal records
-   fall to the longest wait; equal waits are drawn at random. The wait is the owner's: a coldkey's clock is the latest
+2. otherwise to the one that has **waited longest among the top three by record**: the three available miners with
+   the best record -- points per job over the last 7 days, a miner with fewer than 10 jobs read as if the missing
+   ones were unrated (0.5) -- and every miner tied with the third's record; and, **every fifth client assignment**,
+   to the one that has **waited longest** of all whatever its record, so a newcomer gets real jobs to make a record
+   on. Equal waits are drawn at random. The wait is the owner's: a coldkey's clock is the latest
    of its hotkeys' (`free_ms`: when a miner's last client assignment ended -- its submit, its hand-back or its
    timeout; 0 before its first), so more hotkeys buy no more turns.
 
-So the better your clients are served, the more jobs you get, and a new miner still gets one job in five to show
+So the better your clients are served, the more jobs you get (the best three take turns at them), and a new miner still gets one job in five to show
 what it does. **Handing a job back (a rejection) restarts your wait**, like finishing one. Only your own submit, hand-back or timeout moves your place: a client's cancel, a job the platform
 takes back from the validator and a host block leave it as it was. Free means admitted, holding a live key, polled `work` in the last 60 s, holding no job, not blocked
 and registered. A job does not go back to a hotkey that already tried it. After a rejection it goes first to another
@@ -1035,10 +1036,14 @@ production; it pays 0.25 until a client accepts it, then 1.
 
 ### How client jobs are routed
 
-- Best rating first among the free production miners; equal ratings fall to the longest wait.
+- **The top three take turns.** Among the free production miners, the three with the best rating (and every miner
+  tied with the third's rating) are the candidates, and the job goes to the one of them that has waited longest
+  (the wait is your coldkey's, as above). Being in the top three gets you a turn; being first does not get you every
+  job. The report publishes the number as `constants.router.top`.
 - **One client job in five** goes to the production miner that has waited longest, whatever its rating, so a miner
   just over the threshold gets work and can raise its rating.
-- A job from a client on a priority plan always goes to the best-rated free miner, outside the one-in-five rule.
+- A job from a client on a priority plan always goes to the best-rated free miner (equal ratings: the longest
+  wait), outside the one-in-five rule and the top three's turns.
 - A later round of a project goes to the miner that built the round before only if that miner is in production.
 - With no production miner free, the job waits. Only while no approved miner seen polling in the last 10 minutes
   has a production rating does a client job go to the highest-rated free approved miner.

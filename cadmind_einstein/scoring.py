@@ -598,6 +598,10 @@ RECORD_JOBS = 10
 (the router's record while the lanes are closed)"""
 TRIAL_EVERY = 5
 """one client job in this many goes to the miner that waited longest, whatever its record"""
+ROUTE_TOP = 3
+"""a client job goes to the miner that waited longest among this many best-rated free candidates
+(best record while the lanes are closed); every candidate tied with the last place's number is
+in too"""
 
 
 def record(jobs: Iterable[JobOutcome], now_ms: int) -> dict[str, float]:
@@ -631,7 +635,7 @@ CONSTANTS = {
         "threshold": THRESHOLD,
         "uncounted_improvement_failures": list(HONEST_MISSES),
     },
-    "router": {"trial_every": TRIAL_EVERY, "record_jobs": RECORD_JOBS},
+    "router": {"trial_every": TRIAL_EVERY, "record_jobs": RECORD_JOBS, "top": ROUTE_TOP},
     "override": {str(k): v for k, v in OVERRIDE_VALUES.items()},
 }
 """the rule's numbers, published in every report"""

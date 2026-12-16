@@ -107,7 +107,7 @@ class TestTheTable(unittest.TestCase):
                 "uncounted_improvement_failures": ["not_better", "gate", "timeout"],
             },
         )
-        self.assertEqual(CONSTANTS["router"], {"trial_every": 5, "record_jobs": 10})
+        self.assertEqual(CONSTANTS["router"], {"trial_every": 5, "record_jobs": 10, "top": 3})
         self.assertEqual((CONSTANTS["window_h"], CONSTANTS["keep_h"]), (168, 4320))
         self.assertEqual(
             set(POINTS),
