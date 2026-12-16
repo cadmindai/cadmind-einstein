@@ -3911,6 +3911,12 @@ class Desk:
                 # paid past failing checks (a forced ask the platform verified clean is not)
                 rec["forced"] = True
                 rec["errors"] = sorted({str(e) for e in errors}) if isinstance(errors, list) else []
+                # its failing tests too: a forced pass failing only tests never reads clean
+                tests = got.get("tests")
+                failed = tests.get("failed") if isinstance(tests, dict) else None
+                rec["failed_tests"] = (
+                    sorted({str(t) for t in failed}) if isinstance(failed, list) else []
+                )
             rec["state"], rec["next_ms"], rec["tries"], rec["why"] = "judging", self.now_ms(), 0, ""
         self.reviewer.enqueue(job_id, rec["hotkey"])
         self._event(
@@ -3921,6 +3927,7 @@ class Desk:
             release=version["release"],
             forced=forced,
             errors=list(rec.get("errors") or []),
+            failed_tests=list(rec.get("failed_tests") or []),
         )
 
     def _override_judged(self, job_id: str) -> None:
@@ -3984,6 +3991,7 @@ class Desk:
                     # paid past failing checks: the record says so, with what they found
                     facts["forced"] = True
                     facts["errors"] = list(rec.get("errors") or [])
+                    facts["failed_tests"] = list(rec.get("failed_tests") or [])
                 o = JobOutcome(
                     job=job_id,
                     hotkey=hk,

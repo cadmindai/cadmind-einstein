@@ -86,7 +86,7 @@ cadmind-einstein-operator --token-file T override JOB --reason "WHY" --force
 - **Verify, forced.** The validator asks the platform with `{action: "verify", force: true}`. The
   platform runs the same `watt build`, `watt test` and `watt report`, but the design's errors and
   failing tests do not refuse it: it answers `verified` with the usual facts plus `forced: true`
-  and `errors`, the error codes the runs found (all but the missing guard record), and still makes
+  and `errors`, the error codes the runs found (all but the missing guard record); the published facts also carry `failed_tests`, and still makes
   the judge's bundle from what was built.
 - **Still refused when nothing was built.** A build or report that did not run to an end, no
   `build/report.json`, no design named by `watt status`, an export of another design: then there is

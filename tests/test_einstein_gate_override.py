@@ -475,6 +475,26 @@ class TestForced(_OverrideRig):
         self.assertNotIn("deliver", [c[1]["action"] for c in self.calls])
         self.assertEqual(len(self.passes("a1b2c3d4e5f6")), 1)
 
+    def test_forced_with_only_failing_tests_never_reads_clean(self) -> None:
+        self.failed_job()
+        only_tests = {
+            **VERIFIED,
+            "forced": True,
+            "errors": [],
+            "tests": {"passed": 12, "total": 14, "failed": ["t_b", "t_a"]},
+        }
+        self.answers["verify"] = [only_tests]
+        self.desk.override("a1b2c3d4e5f6", REASON, force=True)
+        rec = self.step()["a1b2c3d4e5f6"]
+        self.assertEqual((rec["errors"], rec["failed_tests"]), ([], ["t_a", "t_b"]))
+        self.reviewer.vote("a1b2c3d4e5f6", 1)
+        self.run_to("a1b2c3d4e5f6", "done")
+        (o,) = self.passes("a1b2c3d4e5f6")
+        self.assertEqual(
+            {k: o.override[k] for k in ("forced", "errors", "failed_tests")},
+            {"forced": True, "errors": [], "failed_tests": ["t_a", "t_b"]},
+        )
+
     def test_force_with_deliver_is_refused(self) -> None:
         self.failed_job()
         for charge in ("none", "meter"):
