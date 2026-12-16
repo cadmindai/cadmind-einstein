@@ -332,7 +332,11 @@ and never run a heavy command again on files you have not changed. The final `re
 last (step 5), never as a first check.
 3. Give each bought hardware record a `price` (`"4.87 USD"`; a cable stock `"0.80 USD/m"`; a \
 material `"25 USD/kg"`): DigiKey's qty-1 USD price from `lookup_part`, cited to its saved source, \
-or a listing you fetched; never a guess -- leave it out when unknown. The client sees the bill.
+or a listing you fetched; never a guess -- leave it out when unknown. The client sees the bill. \
+Where the client fixed no size, or a choice of bought part could be theirs (a width, a screw \
+length), declare it as a slider they may change after delivery (`spec/sliders.toml`, `S.<id>` in \
+part code; `watt describe slider`): a few at most, never a fit or a value the client gave; skip it \
+when short of time.
 4. Self-review, looking first: `watt` render, then `view_image` each picture of the WHOLE device \
 (you have not seen it until you do; one render, before step 5). Write in DESIGN-NOTES.md what its \
 buyer would object to on sight -- a square block where a hand, a face or a pocket goes, a part \

@@ -7,6 +7,13 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The reference miner asks for sliders where they are honest**: a size the client did not fix, or a choice of
+  bought part that could be theirs, declared in `spec/sliders.toml` and read as `S.<id>` (Watt language 0.27), so
+  the client can change it after delivery as an unverified variant. Optional, never a fit or a value the client
+  gave, and skipped when short of time; not judged and not scored. `docs/MINER.md` says the same.
+
 ## [0.6.54] - 2026-12-16
 
 ### Changed

@@ -1105,6 +1105,12 @@ tools are under `$PLATFORM/api/agent/...` for a REST harness, and `$PLATFORM/llm
 run answers short text over MCP (errors first; a command run again says only what changed since its last run);
 `detail: true` answers the full JSON, which the REST routes always answer.
 
+**Sliders (optional).** Where the client fixed no size, or a choice of bought part could be theirs, the reference
+prompt asks the agent to declare it as a slider (`spec/sliders.toml`, read as `S.<id>` in part code, from Watt
+language 0.27; `watt describe slider` and the `shapes` topic say how). The client can then change it on the delivered page, each change an
+unverified variant of their own. Sliders are not judged and earn nothing, and every check, test and guard of the job
+runs at the delivered values only: a slider adds nothing to the job's work beyond its few lines.
+
 ### Fetching sources from your own connection
 
 Many sites (makers' sites among them) refuse automated fetches from the platform's address, but answer a home or
