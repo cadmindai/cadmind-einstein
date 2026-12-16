@@ -460,7 +460,8 @@ DONE <digest>
 (the digest `watt` status reports), after a few lines for the client: what you built, and what you \
 estimated or left open (the client is shown their first 2000 characters: a missed need first, \
 sources last). You have about {minutes} minutes, until {deadline_utc} \
-UTC. You cannot feel time pass: check it with `time_left` (never guess it). There is no \
+UTC, counting only your own time (the deadline moves later while a `watt` run goes). You cannot \
+feel time pass: check it with `time_left` (never guess it). There is no \
 hand-over: an unfinished project earns nothing. When the remaining work looks too large, start \
 its most valuable piece (one control, one hold), build it, test it, then take the next. The only \
 endings are `DONE`, `REJECT`, `HOST_REFUSED`, or `time_left` under 5 minutes.
@@ -1018,9 +1019,13 @@ class AgentRun:
         self.stopped.set()
         self._end()
 
-    def wait(self, timeout: float) -> tuple[str, str, bool]:
+    def wait(
+        self, timeout: float, extend: Callable[[], float] | None = None
+    ) -> tuple[str, str, bool]:
         """(stdout, stderr, timed_out): the agent's output once it ends, or at ``timeout`` (it is
-        then stopped). Its exit code is ``proc.returncode`` after.
+        then stopped) and the seconds ``extend()`` says it was given since (the builder clock:
+        the time the job's Watt runs took, which is not the builder's). Its exit code is
+        ``proc.returncode`` after.
 
         The agent's end is its CLI's exit, not the close of its output: a process the agent left
         running holds the output open, so after the CLI exits the output is read for at most
@@ -1053,8 +1058,11 @@ class AgentRun:
             return b"".join(got[key]).decode("utf-8", errors="replace")
 
         end, timed_out, said_at = time.monotonic() + max(0.0, timeout), False, 0.0
+        base = end
         while self.proc.poll() is None:
             now = time.monotonic()
+            if extend is not None and now >= end:
+                end = base + max(0.0, float(extend()))
             if now >= end:
                 timed_out = True
                 self.stop()
@@ -1081,6 +1089,76 @@ class AgentRun:
         with contextlib.suppress(subprocess.TimeoutExpired):
             self.proc.wait(5)
         return text("out"), text("err"), timed_out
+
+
+CLOCK_POLL_S = 60.0
+"""how often the miner reads its job workspace's builder clock (:class:`BuilderClock`)"""
+
+
+class BuilderClock:
+    """The builder clock as the miner's harness keeps it (owner 2026-12-16): a job's hours are the
+    builder's own time, and the time its workspace's Watt runs go or wait does not count, so the
+    deadline the builder is told moves later by that time, up to the job's wall-clock ceiling. Read
+    from the platform every :data:`CLOCK_POLL_S` (Watt's own record of the workspace's runs, through
+    the miner's key); the validator reads its own copy and is the one that ends the job, so this
+    only keeps the builder from stopping early. ``extra()`` (calling it) is the seconds the deadline
+    moved so far; ``on_move(seconds)`` is told each move."""
+
+    def __init__(
+        self,
+        read: Callable[[], float | None],
+        *,
+        deadline_ms: int,
+        ceiling_ms: int,
+        on_move: Callable[[float], None],
+        every_s: float = CLOCK_POLL_S,
+    ) -> None:
+        self.read, self.on_move, self.every_s = read, on_move, every_s
+        self.most_s = max(0.0, (ceiling_ms - deadline_ms) / 1000)
+        self.extra_s = 0.0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    @classmethod
+    def of(cls, work: Mapping[str, Any], **kw: Any) -> BuilderClock | None:
+        """The clock of an assignment whose validator says it keeps one (``builder_s``,
+        ``accepted_ms``, ``ceiling_ms`` on ``work``); None for an older validator, whose deadline
+        does not move."""
+        try:
+            builder_s, accepted, ceiling = (
+                int(work["builder_s"]),
+                int(work["accepted_ms"]),
+                int(work["ceiling_ms"]),
+            )
+        except (KeyError, TypeError, ValueError):
+            return None
+        if builder_s <= 0 or accepted <= 0 or ceiling <= accepted:
+            return None
+        return cls(deadline_ms=accepted + builder_s * 1000, ceiling_ms=ceiling, **kw)
+
+    def __call__(self) -> float:
+        return self.extra_s
+
+    def poll(self) -> None:
+        got = self.read()
+        if got is None:
+            return
+        moved = min(self.most_s, max(self.extra_s, float(got)))
+        if moved - self.extra_s >= 1.0:
+            self.extra_s = moved
+            self.on_move(moved)
+
+    def start(self) -> None:
+        def loop() -> None:
+            while not self._stop.wait(self.every_s):
+                with contextlib.suppress(Exception):
+                    self.poll()
+
+        self._thread = threading.Thread(target=loop, name="builder-clock", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
 
 
 RESUME = """You stopped with {minutes} minutes left. There is no hand-over: an unfinished project \
@@ -1320,6 +1398,7 @@ def build(
     log: Any,
     job: str,
     env: Mapping[str, str] | None = None,
+    extend: Callable[[], float] | None = None,
 ) -> Build:
     """Run the agent; while it ends without ``DONE`` or ``REJECT`` with more than
     :data:`RESUME_MIN_LEFT_S` before the deadline, run it again, up to :data:`MAX_RESUMES` times
@@ -1327,7 +1406,9 @@ def build(
     told of its earlier work when the session is dead (:func:`dead`). ``watch(run)`` is told the
     running :class:`AgentRun` (``None`` once it ends), so a cancelled job can stop it. Each run's
     exit code and error output are logged and kept in the record. ``env``: the agent's environment
-    (:func:`agent_env`; None: the miner's own)."""
+    (:func:`agent_env`; None: the miner's own). ``extend()``: the seconds the deadline moved since
+    (the builder clock, :class:`BuilderClock`); None: it does not move."""
+    more = extend or (lambda: 0.0)
 
     last_run: dict[str, Any] = {}
 
@@ -1340,7 +1421,10 @@ def build(
             raise AgentLaunchError(f"{type(e).__name__}: {e}") from None
         watch(run)
         try:
-            out, err, timed_out = run.wait(timeout)
+            given = more()  # what the clock gave before this run is in its ``timeout`` already
+            out, err, timed_out = run.wait(
+                timeout, (lambda: more() - given) if extend is not None else None
+            )
         finally:
             watch(None)
         code = getattr(getattr(run, "proc", None), "returncode", None)
@@ -1368,7 +1452,7 @@ def build(
     for _ in range(MAX_RESUMES):
         if got.cancelled or got.timed_out or ended(last) or not deadline_ms:
             break
-        left_s = deadline_ms / 1000 - time.time()
+        left_s = deadline_ms / 1000 + more() - time.time()
         if left_s <= RESUME_MIN_LEFT_S:
             break
         left_min = int(left_s // 60)
@@ -2301,6 +2385,10 @@ def main(argv: list[str] | None = None) -> int:
                 return "skipped"
             work = poll()  # the deadline starts at accept
         deadline_ms = int(work.get("deadline_ms") or 0) if isinstance(work, dict) else 0
+        if isinstance(work, dict) and work.get("builder_s") and work.get("accepted_ms"):
+            # the builder clock's base, the accept and the builder's hours: the validator moves its
+            # own ``deadline_ms`` by the Watt time it read, which the clock below adds once
+            deadline_ms = int(work["accepted_ms"]) + int(work["builder_s"]) * 1000
         minutes = max(10, int((deadline_ms / 1000 - time.time()) / 60) - 3) if deadline_ms else 25
         # with the self-review, the builder is told an earlier deadline, so the round has its
         # time (a builder still working then is told the real one and goes on)
@@ -2369,8 +2457,27 @@ def main(argv: list[str] | None = None) -> int:
                 agent_key = key_file.read_text().strip()
                 _write_private(on.mcp_file, json.dumps(mcp_config(la, agent_key, key_file, ms)))
 
+        told_real = [False]
+
         def real_deadline() -> None:
-            tell(deadline_ms)
+            told_real[0] = True
+            tell(deadline_ms + int(clock() * 1000) if clock is not None else deadline_ms)
+
+        def moved(extra_s: float) -> None:
+            """The builder clock moved the deadline: the builder is told so on its next look."""
+            base = deadline_ms if told_real[0] or not told_ms else told_ms
+            tell(base + int(extra_s * 1000))
+            log(f"{job}: Watt runs took {extra_s / 60:.0f} min: the deadline moved that much later")
+
+        clock = BuilderClock.of(
+            work if isinstance(work, dict) else {},
+            read=functools.partial(
+                sr.workspace_clock, a.platform, key_file.read_text().strip(), ws
+            ),
+            on_move=moved,
+        )
+        if clock is not None:
+            clock.start()
 
         overrun = None
         if reserve and deadline is not None:
@@ -2446,6 +2553,7 @@ def main(argv: list[str] | None = None) -> int:
                     log=log,
                     job=job,
                     env=agent_env(la),
+                    extend=clock,
                 )
             if found is not None:
                 got.record = found.record + "\n--- BUILDER (a new session) ---\n" + got.record
@@ -2456,6 +2564,8 @@ def main(argv: list[str] | None = None) -> int:
                 log(f"{job}: agent timed out")
             log(f"{job}: agent finished in {(time.time() - t0) / 60:.1f} min")
             got.cancelled = got.cancelled or cancel.is_set()
+            # the rounds after the build see the deadline the builder clock moved
+            real_ms = deadline_ms + int(clock() * 1000) if clock is not None else deadline_ms
             agent_key = key_file.read_text().strip() if key_file.exists() else ""
             asked = not (isinstance(work, dict) and work.get("no_questions"))
             again = corrector(
@@ -2476,7 +2586,7 @@ def main(argv: list[str] | None = None) -> int:
                 review_off=review_off,
                 job=job,
                 ws=ws,
-                deadline_ms=deadline_ms,
+                deadline_ms=real_ms,
                 key=agent_key,
                 questions_allowed=asked,
                 correct=again,
@@ -2488,7 +2598,7 @@ def main(argv: list[str] | None = None) -> int:
                 got,
                 job=job,
                 ws=ws,
-                deadline_ms=deadline_ms,
+                deadline_ms=real_ms,
                 no_questions=not asked and not (isinstance(work, dict) and work.get("style")),
                 export=functools.partial(sr.workspace_export, a.platform, agent_key, ws),
                 correct=again,
@@ -2500,7 +2610,7 @@ def main(argv: list[str] | None = None) -> int:
                 got,
                 job=job,
                 ws=ws,
-                deadline_ms=deadline_ms,
+                deadline_ms=real_ms,
                 status=functools.partial(sr.workspace_status, a.platform, agent_key, ws),
                 correct=again,
                 cancelled=cancel.is_set,
@@ -2512,6 +2622,8 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             if overrun is not None:
                 overrun.cancel()
+            if clock is not None:
+                clock.stop()
             on.busy.clear()
             on.running.update(job="", agent=None)
         if launch_error and improvement:

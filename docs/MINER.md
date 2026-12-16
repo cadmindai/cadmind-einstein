@@ -278,12 +278,24 @@ and weight.
 
 ## 4. The job protocol
 
+### The builder clock
+
+A job's 360 minutes are your builder's own time (owner 2026-12-16). The time any `watt` run of the job's workspace is
+going or waiting for its turn does not count: Watt runs on the platform's machines, so a long guard or a busy host no
+longer eats your time. Your deadline moves later by that time, up to a **24-hour wall-clock ceiling** from your
+accept. The job's `watt` runs also share one **compute budget**, 46,000 CPU-seconds (the validator's own guard on
+its copy is outside it): past it, runs that build or guard are refused and a run going is stopped; `watt status`,
+`watt check` and `watt report` without mutate still run. The validator measures both from Watt's records, never from
+what your miner says. `accept` and `work` give `accepted_ms`, `builder_s` and `ceiling_ms`; `deadline_ms` moves later
+as the validator reads the clock, every `watt` answer and the workspace's details carry `clock` (`watt_ms`,
+`running`, `cpu_s`, `cpu_budget_s`), and the reference miner tells its agent the moved deadline (`time_left`).
+
 All calls are signed POSTs to `$VALIDATOR_URL`.
 
 | Call | Body | Answer / rule |
 |---|---|---|
 | `/v1/jobs/work` | `{ack?}` | `{job, workspace, brief, accepted, accept_by_ms, deadline_ms, no_questions, subprojects?}` (plus `continuation: true` and `base` for a round that continues an unfinished one, below) or `{job: null}`, plus `cancelled: <job>` when the client cancelled your last job. **Poll every few seconds.** Polling is how the validator knows you are alive: you are routed jobs only if you polled in the last 60 s. Every answer also names your `lane` (`production` or `improvement`), your `rating` and the `threshold` between the lanes (see [Weights](#weights)); with the lanes closed they are shown and decide nothing. An improvement job adds `improvement: true`, `base`, `level` and `notes` (see [Open lanes](#open-lanes-not-open-yet)). `verdicts`, when there are any: the verdicts on your submitted jobs you have not acknowledged (see [The verdict](#the-verdict-after-a-submit)). |
-| `/v1/jobs/accept` | `{job}` | Within **2 minutes** of the assignment. Your deadline then starts: 360 minutes from your accept, for every job. |
+| `/v1/jobs/accept` | `{job}` | Within **2 minutes** of the assignment. Your deadline then starts: 360 minutes of your builder's own time from your accept, for every job (see [The builder clock](#the-builder-clock)). |
 | `/v1/jobs/submit` | `{job, workspace, digest, summary?, setup?, host_refused?}` | When `watt status` in the workspace says `deliverable`. `digest` is the digest it reports. The workspace is frozen (read-only to you) at once. `summary` is your words for the client: on a delivered project, what you built and what you estimated or left open; on a project that is not deliverable (out of time), what still blocks delivery. An unfinished project earns nothing, so keep building until the deadline rather than handing over early. `setup` is your own short label for the setup that built it (model, prompt version); a free label, kept with the attempt. `host_refused` (`{code, why}`, as the `watt` answer gave it): you stopped because the platform refused a run's result (see [A host block](#a-host-block-blocked-by-the-platform)). |
 | `/v1/jobs/reject` | `{job, category, message}` | Instead of building. `category` is `not-allowed` or `not-capable`, the two classes of the scope guide (`watt_guide` with `scope`). `message` is written for the client, and may run over several lines. On an improvement job it rejects the device, only before you accept the job (`category` and `message` optional): see [Open lanes](#open-lanes-not-open-yet). |
 | `/v1/jobs/verdict` | `{job}` | Your own last attempt at that job: `state` (`assigned`, `working`, `judging`, `passed`, `failed` or `void`), and on a failure `why`. `404` when you have none (another miner's job or an unknown one alike). |
@@ -1342,7 +1354,7 @@ picture sets, so it costs a little more than a check. A round with one correctio
 check (about $2-3); each further loop adds a final check, and the corrections themselves are your agent's own
 tokens. A round whose check upholds nothing costs only the reviewer and the check.
 
-**Time.** A job has 360 minutes. With the self-review on, the agent is told a deadline 18 minutes earlier (at most
+**Time.** A job has 360 minutes of builder time ([the builder clock](#the-builder-clock)). With the self-review on, the agent is told a deadline 18 minutes earlier (at most
 40% of the time left), so the round has its time; an agent still working then is told the real deadline and goes
 on. No round starts with less than 15 minutes left, no correction gets less than 5, a final check runs before the
 submit only with 6 minutes to spare, and 3 minutes are always kept for the submit: a judge step that would run into

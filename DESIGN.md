@@ -103,8 +103,10 @@ validator: freeze on submit, fork, read Watt's verdict (the gate), copy check, s
   from the brief (or, for a later round of a client's project, from the delivered project), granted to that miner's
   key. The miner cannot delete it.
 - **Accept, work, submit -- or reject.** The miner sees the job on `work`, must `accept` within 2 minutes, and
-  `submit {job, workspace, digest, summary?}` before the job's deadline: one deadline for every job, 360 minutes from the accept (there are no
-  effort levels; the builder may submit sooner). On
+  `submit {job, workspace, digest, summary?}` before the job's deadline: one deadline for every job, 360 minutes of the builder's own time from the accept
+  (the time a Watt run of its workspace goes or waits does not count, read from Watt through the platform, never
+  from the miner; within a 24-hour wall-clock ceiling; owner 2026-12-16), and a compute budget of 46,000 CPU-seconds
+  for all the builder's Watt runs, which Watt enforces (the validator's gate copy is outside it; owner 2026-12-17) (there are no effort levels; the builder may submit sooner). On
   submit -- or at the deadline -- the workspace is **frozen** (read-only for the miner) and its compute meter read.
   `summary`, optional, is the builder's own words on what still blocks delivery when it hands over a project that
   is not deliverable (the client reads it; whitespace collapsed, at most 2000 characters). Instead of building,

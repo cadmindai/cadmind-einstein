@@ -139,10 +139,12 @@ class TestGateStoppedOnCancel(_Cases):
         self.tick()
         st = wait_state(self.desk, "g2", ("queued", "done"))
         self.assertEqual(st["result"]["label"], "not finished")
-        self.assertEqual(budgets, [900.0, 2700.0])  # never again at the budget it ran out of
+        # never again at the budget it ran out of: the most, the time left to the job's ceiling
+        # (owner 2026-12-16; 24 h at this still clock)
+        self.assertEqual(budgets, [900.0, 86400.0])
         a = self.desk.jobs["g2"].attempts[0]
         self.assertEqual(a.kind, "gate")
-        self.assertIn("the validator's own report run did not finish within 2700 s", a.outcome)
+        self.assertIn("the validator's own report run did not finish within 86400 s", a.outcome)
         self.assertEqual(st["result"]["cause"], {"stage": "test", "limit": "budget"})
 
 

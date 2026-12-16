@@ -120,6 +120,7 @@ from .desk import (
     CANCEL_COOLOFF_S,
     GATE_RUN_MAX_S,
     GATE_RUN_S,
+    JOB_CEILING_S,
     JOB_DEADLINE_S,
     JUDGE_GIVE_UP_S,
     JUDGE_MAX_RETRIES,
@@ -212,8 +213,15 @@ def parser() -> argparse.ArgumentParser:
         "--job-deadline-min",
         type=float,
         default=JOB_DEADLINE_S / 60,
-        help="every job's deadline from its acceptance, in minutes"
-        f" (default {JOB_DEADLINE_S // 60})",
+        help="every job's deadline from its acceptance, in minutes of the builder's own time (a"
+        f" Watt run's time does not count) (default {JOB_DEADLINE_S // 60})",
+    )
+    ap.add_argument(
+        "--job-ceiling-min",
+        type=float,
+        default=JOB_CEILING_S / 60,
+        help="every job's wall-clock ceiling from its acceptance, Watt's time included, in minutes"
+        f" (default {JOB_CEILING_S // 60})",
     )
     ap.add_argument("--hour-s", type=int, default=3600)
     ap.add_argument("--sync-s", type=float, default=300.0, help="metagraph re-read interval")
@@ -674,6 +682,7 @@ def main(argv: list[str] | None = None) -> int:
         judge_max_retries=a.judge_max_retries,
         judge_give_up_s=a.judge_give_up_s,
         deadline_s=max(60, int(a.job_deadline_min * 60)),
+        ceiling_s=max(60, int(a.job_ceiling_min * 60)),
         key_approval=a.key_approval,
         sync_s=a.sync_s,
         **extra,
@@ -690,6 +699,7 @@ def main(argv: list[str] | None = None) -> int:
     desk.hold = bool(a.hold)
     _log(
         f"onboarding: key approval {a.key_approval}; job deadline {a.job_deadline_min:g} min"
+        f" of builder time, ceiling {a.job_ceiling_min:g} min"
         + (" (brief from file)" if a.admission_brief_file else " (built-in brief)")
         + f"; launch-equal {'ON' if desk.launch_equal else 'off'} (source: {source})"
         + f"; lanes {'OPEN' if desk.lanes_open else 'closed'} (source: {lanes_source})"

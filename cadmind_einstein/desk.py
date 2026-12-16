@@ -9,8 +9,11 @@ A job's life:
 2. **assigned** -- the router chose one available miner (section 6) and the platform made a job
    workspace granted to that miner's key, from the brief (or the job's seed, for a later round of a
    client's project). The miner sees it on ``work`` and must ``accept`` within ``accept_s``.
-3. **working** -- accepted; every job has one deadline, 360 minutes (``JOB_DEADLINE_S``). The
-   builder may submit sooner.
+3. **working** -- accepted; every job has one deadline, 360 minutes of the BUILDER's own time
+   (``JOB_DEADLINE_S``): its time while a Watt run of its workspace goes or waits does not count
+   (owner 2026-12-16; Watt measures it, the validator reads it from the platform, never from the
+   miner: :meth:`Desk._read_clock`), within a wall-clock ceiling of 24 hours (``JOB_CEILING_S``).
+   The builder may submit sooner.
 4. **judging** -- the miner submitted (it is free for another job from then on), or its deadline
    passed: the workspace is frozen, the
    validator forks it and gates the fork (:meth:`Desk._gate`): the miner's ``watt status`` must
@@ -165,7 +168,26 @@ NOT_LINKED = "miner_not_linked"
 the miner links it on the developer platform and creates an agent key naming it."""
 JOB_DEADLINE_S = 360 * 60
 """the one deadline of every job, from its acceptance (the daemon's ``--job-deadline-min``);
-there are no effort levels. A builder may submit sooner"""
+there are no effort levels. A builder may submit sooner. Since 2026-12-16 (owner) it is the
+builder's own time: wall time since the accept less the union of the times a Watt run of its
+workspace was going or waiting (Watt's builder clock, read through the platform:
+:meth:`Desk._read_clock`), so that heavy checks and a loaded host no longer eat it"""
+JOB_CEILING_S = 24 * 3600
+"""the wall-clock ceiling of every job from its acceptance, Watt's time included (owner
+2026-12-16, the daemon's ``--job-ceiling-min``): past it the job ends as at its deadline, so a
+client's wait stays bounded; the validator's own guard run is given up to it
+(:meth:`Desk._gate_max_s`)"""
+CLOCK_RECHECK_S = 60.0
+"""past the builder deadline known so far, the builder clock is read again this often while a Watt
+run goes or waits (the clock is paused), or after a read that failed"""
+CLOCK_GIVE_UP_S = 900.0
+"""a builder clock that cannot be read for this long past the deadline known so far: the attempt
+is judged at that deadline, as before the clock"""
+COMPUTE_BUDGET = "compute_budget"
+"""Watt's code for a run refused, and the ``stopped`` of a run stopped, past the job's compute
+budget (the platform's ``CADMIND_SUBNET_JOB_CPU_S``). The validator's copy is outside it (owner
+2026-12-17: Watt gives a copy into the operator's account no budget), so the gate should never
+see it; if it does, the gate fails as a timeout, never retried"""
 ALIVE_S = 60.0
 DONE_KEEP_MS = 7 * 24 * 3_600_000
 """how long a finished job stays queryable (and in the store)"""
@@ -440,9 +462,14 @@ class _GateTimeoutError(Exception):
     again only with a larger budget (:meth:`Desk._judge_once`): a run as slow as before would be
     stopped the same way."""
 
-    def __init__(self, message: str, *, budget_s: float, wall: bool = False) -> None:
+    def __init__(
+        self, message: str, *, budget_s: float, wall: bool = False, limit: str = ""
+    ) -> None:
         super().__init__(message)
         self.budget_s, self.wall = budget_s, wall
+        self.limit = limit or ("wall" if wall else "budget")
+        """what stopped it: ``budget`` (the validator's), ``wall`` (Watt's wall clock) or
+        ``compute`` (the job's compute budget, never given more)"""
 
 
 def _miner_run_s(trace: bytes, digest: str) -> float:
@@ -1123,6 +1150,7 @@ class Desk:
         key_approval: str = "auto",
         pending_message: str = PENDING_MESSAGE,
         deadline_s: int = JOB_DEADLINE_S,
+        ceiling_s: int = JOB_CEILING_S,
         max_attempts: int = 4,
         max_inflight: int = 8,
         lease_every_s: float = 30.0,
@@ -1201,6 +1229,18 @@ class Desk:
         self.accept_s, self.deadline_s = accept_s, int(deadline_s)
         if self.deadline_s <= 0:
             raise ValueError("deadline_s must be positive")
+        self.ceiling_s = max(self.deadline_s, int(ceiling_s))
+        """the wall-clock ceiling from the accept (:data:`JOB_CEILING_S`), never under the
+        deadline"""
+        self._clock_asking: set[str] = set()
+        """jobs whose builder clock is being read now (:meth:`_read_clock`)"""
+        self._clock_next: dict[str, int] = {}
+        """per job: no new clock read before this (ms)"""
+        self._clock_failed: dict[str, int] = {}
+        """per job: when its clock reads began to fail (ms)"""
+        self._clock_said: dict[str, tuple[str, str]] = {}
+        """per job: (workspace, ``past`` | ``none``): its last read confirmed its deadline passed,
+        or it has no clock (an older platform or Watt; today's deadline then stands)"""
         if key_approval not in KEY_APPROVAL:
             raise ValueError(f"key_approval is one of {KEY_APPROVAL}")
         self.key_approval = key_approval
@@ -2911,6 +2951,10 @@ class Desk:
             "accepted": bool(a.accepted_ms),
             "accept_by_ms": a.accept_by_ms,
             "deadline_ms": a.deadline_ms,
+            # the builder clock (owner 2026-12-16): ``builder_s`` of the builder's own time from
+            # ``accepted_ms``, Watt's runs set aside (the builder's harness reads its workspace's
+            # clock), up to ``ceiling_ms``; ``deadline_ms`` moves later as the validator reads it
+            **self._clock_view(a),
             # the client asked not to be asked questions: decide them, leave none open
             "no_questions": job.no_questions,
             # whether the client allows sub-projects (brief/job.toml; W0233 if false)
@@ -2973,7 +3017,12 @@ class Desk:
             job.state = "working"
             self._event("accepted", job_id, hotkey=hotkey, deadline_ms=a.deadline_ms)
             self._leased_ms = 0  # the platform hears of the builder on the next beat
-            return {"job": job_id, "workspace": a.workspace, "deadline_ms": a.deadline_ms}
+            return {
+                "job": job_id,
+                "workspace": a.workspace,
+                "deadline_ms": a.deadline_ms,
+                **self._clock_view(a),
+            }
 
     def submit(
         self,
@@ -4319,6 +4368,7 @@ class Desk:
         out: dict[str, Any] = {
             "einstein": __version__,
             "deadline_s": self.deadline_s,
+            "ceiling_s": self.ceiling_s,
             "gate_run_s": self.gate_run_s,
             "gate_run_max_s": self.gate_run_max_s,
         }
@@ -4708,9 +4758,12 @@ class Desk:
                     else:
                         self._fail(job, a, "not accepted in time", kind="timeout")
                 elif job.state == "working" and a and now > a.deadline_ms:
-                    job.state = "judging"
-                    late.append((job, a))
-                    self._event("deadline", job.job, hotkey=a.hotkey)
+                    why = self._past_deadline(job, a, now)
+                    if why:
+                        job.state = "judging"
+                        late.append((job, a))
+                        self._forget_clock(job.job)
+                        self._event("deadline", job.job, hotkey=a.hotkey, why=why)
             for job in self.jobs.values():
                 if (
                     job.kind == "improvement"
@@ -4817,6 +4870,121 @@ class Desk:
             self._spawn(self._close_grants)
         if sweep:
             self._spawn(self._sweep_grants)
+
+    # -- the builder clock (owner 2026-12-16) -------------------------------------------------
+
+    def _ceiling_ms(self, a: Attempt) -> int:
+        return a.accepted_ms + self.ceiling_s * 1000 if a.accepted_ms else 0
+
+    def _clock_view(self, a: Attempt) -> dict[str, Any]:
+        """What the miner is told of the builder clock once it accepted: its hours of builder time
+        (``builder_s``) from ``accepted_ms``, and the wall-clock ``ceiling_ms``."""
+        if not a.accepted_ms:
+            return {}
+        return {
+            "accepted_ms": a.accepted_ms,
+            "builder_s": self.deadline_s,
+            "ceiling_ms": self._ceiling_ms(a),
+        }
+
+    def _past_deadline(self, job: Job, a: Attempt, now: int) -> str:
+        """Called under the lock once ``now`` is past ``a.deadline_ms`` (the builder deadline known
+        so far): why the attempt is over -- ``ceiling`` (the wall-clock ceiling), ``builder_time``
+        (a fresh read of its builder clock confirmed it), ``deadline`` (it has no clock, or its
+        clock could not be read for :data:`CLOCK_GIVE_UP_S`: the deadline as before the clock) --
+        or '' while it is not known yet: the clock is then read in the worker pool
+        (:meth:`_read_clock`), never here."""
+        if now >= self._ceiling_ms(a):
+            return "ceiling"
+        if not callable(getattr(self.platform, "state", None)):
+            return "deadline"  # a platform client that reads no workspace: today's deadline
+        said = self._clock_said.get(job.job)
+        if said == (a.workspace, "past"):
+            return "builder_time"
+        if said == (a.workspace, "none"):
+            return "deadline"
+        if job.job not in self._clock_asking and now >= self._clock_next.get(job.job, 0):
+            self._clock_asking.add(job.job)
+            self._spawn(self._read_clock, job.job, a.workspace)
+        return ""
+
+    def _forget_clock(self, job_id: str) -> None:
+        self._clock_next.pop(job_id, None)
+        self._clock_failed.pop(job_id, None)
+        self._clock_said.pop(job_id, None)
+
+    def _read_clock(self, job_id: str, ws: str) -> None:
+        """Read the builder clock of ``ws`` (the job's current workspace) with the validator's own
+        key -- the platform relays Watt's own record of the workspace's runs; nothing the miner says
+        -- and move the attempt's deadline by the Watt time: the accept, plus the builder's hours,
+        plus the union of the times its Watt runs were going or waiting, at most the ceiling. While
+        a run goes (the clock is paused) the deadline is at least a moment away, and read again
+        then. A platform or Watt that answers no clock leaves today's deadline (``none``). An
+        attempt this read finds past its deadline is judged at once, as ``tick`` does."""
+        clock: Any = None
+        failed = ""
+        state = getattr(self.platform, "state", None)
+        try:
+            clock = state(ws).get("clock") if callable(state) else None
+        except PlatformError as e:
+            failed = str(e)[:200]
+        except Exception as e:  # noqa: BLE001 -- never left asking: read again later
+            failed = f"{type(e).__name__}: {str(e)[:200]}"
+        now = self.now_ms()
+        late: tuple[Job, Attempt] | None = None
+        with self._mut():
+            self._clock_asking.discard(job_id)
+            job = self.jobs.get(job_id)
+            a = job.current if job is not None else None
+            if job is None or a is None or job.state != "working" or a.workspace != ws:
+                return
+            if failed:
+                first = self._clock_failed.setdefault(job_id, now)
+                if now - first >= CLOCK_GIVE_UP_S * 1000:
+                    self._clock_said[job_id] = (ws, "none")
+                    self.log(f"ALERT: job {job_id}: its builder clock could not be read ({failed})")
+                else:
+                    self._clock_next[job_id] = now + int(CLOCK_RECHECK_S * 1000)
+                    return
+            else:
+                self._clock_failed.pop(job_id, None)
+                watt_ms = clock.get("watt_ms") if isinstance(clock, Mapping) else None
+                if (
+                    not isinstance(watt_ms, (int, float))
+                    or isinstance(watt_ms, bool)
+                    or watt_ms < 0
+                ):
+                    self._clock_said[job_id] = (ws, "none")
+                else:
+                    self._move_deadline(job_id, a, int(watt_ms), clock.get("running") is True, now)
+            if now > a.deadline_ms:
+                why = self._past_deadline(job, a, now)
+                if why:
+                    job.state = "judging"
+                    self._forget_clock(job.job)
+                    self._event("deadline", job.job, hotkey=a.hotkey, why=why)
+                    late = (job, a)
+        if late is not None:
+            self._start_judge(*late)
+
+    def _move_deadline(
+        self, job_id: str, a: Attempt, watt_ms: int, running: bool, now: int
+    ) -> None:
+        """The attempt's deadline from a fresh clock read (under the lock): never earlier than it
+        was, at most the ceiling; past it, the attempt is over (``past``)."""
+        ceiling = self._ceiling_ms(a)
+        due = min(ceiling, a.accepted_ms + self.deadline_s * 1000 + watt_ms)
+        if running:  # the clock is paused: read again in a moment
+            due = max(due, min(ceiling, now + int(CLOCK_RECHECK_S * 1000)))
+        if due > a.deadline_ms:
+            a.deadline_ms = due
+            self._event(
+                "clock", job_id, hotkey=a.hotkey, watt_ms=watt_ms, running=running, deadline_ms=due
+            )
+        if now > a.deadline_ms:
+            self._clock_said[job_id] = (a.workspace, "past")
+        else:
+            self._clock_next.pop(job_id, None)
 
     def _want(self, now: int) -> int:
         """How many jobs to claim now: one per free miner that takes client jobs (the admitted
@@ -6013,10 +6181,20 @@ class Desk:
             return 0
         return max(0, round((self.now_ms() - a.gate_started_ms) / 1000))
 
-    def _gate_max_s(self) -> float:
-        return max(self.gate_run_s, self.gate_run_max_s)
+    def _gate_max_s(self, a: Attempt | None = None) -> float:
+        """The most one validator guard run is given: ``gate_run_max_s`` (3 h), or more, up to the
+        job's wall-clock ceiling when that is further (owner 2026-12-16: the gate's guard is not
+        killed by the old 3 h; the job's ceiling bounds it, and it is outside the builder's
+        compute budget, owner 2026-12-17). A builder that submits near its ceiling still gets the
+        3 h."""
+        most = max(self.gate_run_s, self.gate_run_max_s)
+        if a is not None and a.accepted_ms:
+            most = max(most, (self._ceiling_ms(a) - self.now_ms()) / 1000)
+        return most
 
-    def _gate_budget(self, fork: str, digest: str, jid: str = "") -> float:
+    def _gate_budget(
+        self, fork: str, digest: str, jid: str = "", a: Attempt | None = None
+    ) -> float:
         """The budget of the validator's guard run on ``fork``: ``gate_run_s``, or
         ``GATE_RUN_SCALE`` times the miner's own guard run on this digest when that is longer
         (Watt's trace in the fork, :func:`_miner_run_s`), at most ``gate_run_max_s``. A trace
@@ -6028,7 +6206,7 @@ class Desk:
                 miner_s = _miner_run_s(self.platform.raw(fork, GATE_TRACE), digest)
             except (PlatformError, ValueError, TypeError):
                 miner_s = 0.0
-        budget = min(self._gate_max_s(), max(self.gate_run_s, GATE_RUN_SCALE * miner_s))
+        budget = min(self._gate_max_s(a), max(self.gate_run_s, GATE_RUN_SCALE * miner_s))
         self._event("gate-budget", jid, fork=fork, miner_s=round(miner_s), budget_s=round(budget))
         return budget
 
@@ -6139,7 +6317,7 @@ class Desk:
 
         budget = a.gate_budget_s if a is not None and a.gate_budget_s > 0 else 0.0
         if budget <= 0:
-            budget = self._gate_budget(fork, digest, jid)
+            budget = self._gate_budget(fork, digest, jid, a)
             if a is not None:
                 with self._mut():
                     a.gate_budget_s = budget
@@ -6159,7 +6337,18 @@ class Desk:
                     with self._mut():
                         a.gate_run = ""
             if run is None:
-                run = self._guard_run(fork, full, started, stop, budget)
+                try:
+                    run = self._guard_run(fork, full, started, stop, budget)
+                except PlatformError as e:
+                    if e.code != COMPUTE_BUDGET:
+                        raise
+                    raise _GateTimeoutError(
+                        "the job's compute budget was used up before the validator's own report"
+                        f" run could start ({str(e)[:300]})",
+                        budget_s=budget,
+                        wall=True,
+                        limit="compute",
+                    ) from None
         finally:
             if jid:
                 with self._lock:
@@ -6191,6 +6380,13 @@ class Desk:
             ok=bool(run.get("ok")),
             stopped=stopped,
         )
+        if stopped == COMPUTE_BUDGET:
+            raise _GateTimeoutError(
+                "the validator's own report run was stopped: the job's compute budget was used up",
+                budget_s=budget,
+                wall=True,
+                limit="compute",
+            )
         if stopped == "wall" or (state == "done" and run.get("limit") == "wall"):
             ran = self._gate_ran_s(a)
             raise _GateTimeoutError(
@@ -6414,7 +6610,7 @@ class Desk:
         except _GateTimeoutError as e:
             # never run again as it ran: a design this slow is as slow the next time. Only a run
             # the validator stopped short of its most is given that, once
-            larger = self._gate_max_s()
+            larger = self._gate_max_s(a)
             with self._mut():
                 a.gate_timeouts += 1
                 again = not e.wall and e.budget_s < larger
@@ -6425,7 +6621,7 @@ class Desk:
                 return
             verdict["stage"] = "test"
             verdict["error"] = str(e)
-            verdict["cause"] = {"stage": "test", "limit": "wall" if e.wall else "budget"}
+            verdict["cause"] = {"stage": "test", "limit": e.limit}
             # machine-readable: the platform does not send such a round again by itself
             verdict["gate_code"] = GUARD_TIMEOUT
         except _GateRetryError as e:

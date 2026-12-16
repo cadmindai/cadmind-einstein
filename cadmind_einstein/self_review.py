@@ -268,6 +268,20 @@ def workspace_export(platform: str, key: str, ws: str) -> bytes | None:
     return out if code == 200 and isinstance(out, bytes) else None
 
 
+def workspace_clock(platform: str, key: str, ws: str) -> float | None:
+    """The workspace's Watt time so far in seconds (its builder clock's ``watt_ms``: the union of
+    the times its Watt runs went or waited, as Watt measured them), or None when the platform
+    answers no clock (an older one) or cannot be asked now."""
+    code, out = _agent_api(
+        platform, key, "GET", f"/api/agent/workspaces/{ws}", timeout=20, budget_s=30
+    )
+    clock = out.get("clock") if code == 200 and isinstance(out, dict) else None
+    watt_ms = clock.get("watt_ms") if isinstance(clock, dict) else None
+    if not isinstance(watt_ms, (int, float)) or isinstance(watt_ms, bool) or watt_ms < 0:
+        return None
+    return float(watt_ms) / 1000
+
+
 def workspace_status(platform: str, key: str, ws: str) -> dict[str, Any] | None:
     """``watt status`` of the workspace (deliverable, stage, digest), or None."""
     code, out = _agent_api(

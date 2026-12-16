@@ -21,8 +21,8 @@ import bittensor.http_auth as btauth
 from bittensor.sp_core import Keypair
 
 from cadmind_einstein.desk import (
-    GATE_RUN_MAX_S,
     GATE_RUN_S,
+    JOB_CEILING_S,
     UNCOUNTED,
     Desk,
     DeskError,
@@ -1148,7 +1148,8 @@ class TestGateDraw(unittest.TestCase):
         st = wait_state(self.desk, "r5", ("done",))
         self.assertEqual((st["result"]["label"], st["result"]["hotkey"]), ("delivered", hk))
         self.assertEqual(self.p.forks, 1)  # the same fork, its guard outcomes reused
-        self.assertEqual(budgets, [GATE_RUN_S, GATE_RUN_MAX_S])  # again only with more time
+        # again only with more time: the most is the time left to the job's ceiling (2026-12-16)
+        self.assertEqual(budgets, [GATE_RUN_S, float(JOB_CEILING_S)])
 
     def test_a_guard_run_stopped_by_its_wall_clock_limit_does_not_pass(self) -> None:
         real, reports = self.p.run, []
@@ -1247,10 +1248,16 @@ class TestGateDraw(unittest.TestCase):
         self.assertEqual(self.budget_for(0), 1800.0)
 
     def test_a_very_long_miner_run_gets_the_most_budget(self) -> None:
-        self.assertEqual(self.budget_for(9_000_000), 7200.0)
+        # 1.5 x its 9000 s: no longer cut at gate_run_max_s, the most is the time left to the job's
+        # ceiling (owner 2026-12-16: the gate's guard is not killed by the old 3 h)
+        self.assertEqual(self.budget_for(9_000_000), 13500.0)
+        self.desk.ceiling_s = self.desk.deadline_s  # a ceiling nearer than gate_run_max_s ...
+        self.clock.t += self.desk.deadline_s - 600
+        self.assertEqual(self.desk._gate_max_s(self.desk.jobs["s2"].attempts[0]), 7200.0)  # ... 2 h
 
     def test_a_run_given_the_most_is_not_run_again(self) -> None:
         self.desk.gate_run_s, self.desk.gate_run_max_s = 1800.0, 7200.0
+        self.desk.ceiling_s = 7200  # handed over 2 h before the job's ceiling
         budgets, st = self.submit_traced(
             "s5",
             lambda ws: [self.guard_line(ws, 6_000_000)],
