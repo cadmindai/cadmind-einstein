@@ -311,7 +311,15 @@ fast and carefully:
 wrong at each step and the requirement/test proving it does not (walk the use the client asked for:
 \
 a step or requirement the brief does not ask for comes only from a need, never at the cost of what \
-they did ask for, such as bulk or a looser fit); each thing the brief asks (brief/asks.toml when \
+they did ask for, such as bulk or a looser fit); where Watt asks for the intent brief (W0264), \
+each thing the client will expect of the device that their words do not say is a need with \
+`intent`, written now, before any geometry: first that it does its job as they will judge it in \
+use (read from where it is read, passes what it must pass, clears what moves near it), then how \
+it is handled (charged without a tool, carried, stored, looked after). Each has its must and test, \
+and the must covers the whole line, with loads and reaches from the world (a hand brushing past, a \
+cable's bent plug), never sized to pass (the fix of W0264 says how; one that cannot be kept beside \
+what they asked is left unmet by your decision and said, W0265); each \
+thing the brief asks (brief/asks.toml when \
 present) is a need the device meets, never left out (Watt warns of one and lists it \
 to the client); every critical number sourced \
 (fetched into the project's assets/), never invented. Prefer the maker's own product page, \

@@ -82,6 +82,14 @@ class TestTheReviewersGuide(unittest.TestCase):
         self.assertIn("`Sweeps()` role", rules)
         self.assertIn("moves by hand", rules)
 
+    def test_the_intent_brief_starts_from_the_devices_job(self) -> None:
+        # owner 2026-12-17: 0.27 intent lines were on handling only,
+        # and their musts narrower than the line
+        rules = " ".join(am.RULES.split())
+        self.assertIn("first that it does its job as they will judge it", rules)
+        self.assertIn("the must covers the whole line", rules)
+        self.assertIn("never sized to pass", rules)
+
     def test_a_resume_keeps_the_tools(self) -> None:
         again = am.ClaudeSession("sid").resume(argv_of(ns()), "go on")
         self.assertEqual(value(again, "--tools"), "WebSearch")
