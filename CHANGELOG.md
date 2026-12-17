@@ -7,6 +7,20 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.61] - 2026-12-17
+
+### Changed
+
+- **A job's 6 hours are the builder's own time.** The validator no longer counts the time a Watt run of the job's
+  workspace is going or waiting: the deadline is the accept plus 6 hours plus that Watt time, read every minute from
+  the platform with the validator's own key, within a 24-hour ceiling from the accept. A builder never reports its
+  own time; with no clock to read, the deadline stays at 6 hours. The gate's guard may run up to the ceiling, and its
+  copy of the project is outside the builder's compute budget.
+- **Each job has a compute budget** (set by the platform; Watt refuses a new run past it, `compute_budget`). A run
+  stopped by the budget is a guard timeout with the cause `limit:compute`, not retried.
+- **The reference miner follows the moving deadline**: when the validator advertises the builder's time,
+  `time_left` and every `watt` answer move with it. `docs/MINER.md` says how.
+
 ## [0.6.60] - 2026-12-17
 
 ### Changed
