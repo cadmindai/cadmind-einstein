@@ -4,6 +4,7 @@ default, or any agent CLI through an argv template."""
 from __future__ import annotations
 
 import argparse
+import functools
 import os
 import tempfile
 import time
@@ -1193,10 +1194,11 @@ class TestImprovementJob(unittest.TestCase):
         probe: Any = None,
     ) -> tuple[int, list[tuple[str, dict]], str]:
         """``agent_miner.main`` against a validator whose ``work`` answer is ``work()``; an
-        accepted job is added to ``self.accepted``. ``rounds`` replaces the rounds after the
-        build (``start_self_review``, ``answers_round``,
-        ``deliverable_round``; by default none runs)."""
+        accepted job is added to ``self.accepted``. ``rounds`` replaces the rounds around the
+        build (``research``, ``start_self_review``, ``answers_round``,
+        ``deliverable_round``; by default none runs, and the research ends at once)."""
         stand = {
+            "research": lambda *a, **k: agent_miner.Research("RESEARCH DONE", "", 0.0, "done"),
             "start_self_review": lambda *a, **k: None,
             "answers_round": lambda *a, **k: False,
             "deliverable_round": lambda *a, **k: 0,
@@ -1237,6 +1239,7 @@ class TestImprovementJob(unittest.TestCase):
             mock.patch.object(agent_miner, "signed", signed),
             mock.patch.object(agent_miner, "own_key_id", lambda _p, _k: "k1"),
             mock.patch.object(agent_miner, "build", build),
+            mock.patch.object(agent_miner, "research", stand["research"]),
             mock.patch.object(agent_miner, "corrector", lambda *a, **k: None),
             mock.patch.object(agent_miner, "start_self_review", stand["start_self_review"]),
             mock.patch.object(agent_miner, "answers_round", stand["answers_round"]),
@@ -1508,3 +1511,248 @@ class TestImprovementJob(unittest.TestCase):
         self.assertEqual(code, 0, "the injected restart")
         self.assertNotIn(True, calls, "never at the idle point while a job is built")
         self.assertIn(("/v1/jobs/submit", {"job": "j1", "digest": "d"}), sent)
+
+
+class TestResearchSplit(unittest.TestCase):
+    """A job's first session researches (its own time box, its own session), then the builder
+    starts in a new session told to read the research's results and build early."""
+
+    run_miner = TestImprovementJob.run_miner
+    view = staticmethod(TestImprovementJob.view)
+    Got = TestImprovementJob.Got
+
+    def setUp(self) -> None:
+        self.accepted: set[str] = set()
+        self.polls: list[dict[str, Any]] = []
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def one_job(self, extra: dict[str, Any] | None = None, minutes: float = 60):
+        """A validator with one job (``extra`` added to its view, ``minutes`` to its deadline);
+        the build stand-in records what it was given and ends the job."""
+        state = {"open": True}
+        builds: list[dict[str, Any]] = []
+        got = self.Got()
+
+        def work() -> dict[str, Any]:
+            if not state["open"]:
+                return {"job": None}
+            view = {**self.view("j-1", "j-1" in self.accepted), **(extra or {})}
+            view["deadline_ms"] = int((time.time() + minutes * 60) * 1000)
+            return view
+
+        def build(cmd: list[str], **kw: Any) -> Any:
+            prompt_file = self.dir / "never"
+            for part in cmd:
+                if part.endswith("prompt.txt"):
+                    prompt_file = Path(part)
+            builds.append(
+                {
+                    "cmd": list(cmd),
+                    **kw,
+                    "file": prompt_file.read_text() if prompt_file.exists() else "",
+                }
+            )
+            state["open"] = False
+            return got
+
+        return work, build, builds, got
+
+    def script(self, body: str) -> Path:
+        path = self.dir / "agent.sh"
+        # (the miner reads its --help once at startup)
+        path.write_text('#!/bin/sh\n[ "$1" = "--help" ] && exit 0\n' + body + "\n")
+        path.chmod(0o755)
+        return path
+
+    # -- when it runs ----------------------------------------------------------------------
+
+    def test_it_is_skipped_where_the_sources_are_found_or_time_is_short(self) -> None:
+        a = argparse.Namespace(research_split=True)
+        hour = 3600.0
+        self.assertEqual(agent_miner.research_skip(a, {"job": "j"}, hour), "")
+        for work, words in (
+            ({"style": True}, "a style round"),
+            ({"continuation": True, "base": {"kind": "brief"}}, "a continuation"),
+            ({"continuation": True, "base": {"kind": "delivered"}}, "a continuation"),
+            ({"improvement": True}, "an improvement job"),
+        ):
+            with self.subTest(work=work):
+                self.assertIn(words, agent_miner.research_skip(a, work, hour))
+        self.assertIn("no deadline", agent_miner.research_skip(a, {}, 0.0))
+        self.assertIn("too little time (20 min left)", agent_miner.research_skip(a, {}, 20 * 60.0))
+        off = argparse.Namespace(research_split=False)
+        self.assertIn("--no-research-split", agent_miner.research_skip(off, {}, hour))
+
+    def test_its_time_box_is_a_quarter_of_the_time_left_at_most_twelve_minutes(self) -> None:
+        self.assertEqual(agent_miner.research_budget_s(120 * 60.0), 12 * 60.0)
+        self.assertEqual(agent_miner.research_budget_s(40 * 60.0), 10 * 60.0)
+
+    def test_the_prompts(self) -> None:
+        said = " ".join(agent_miner.RESEARCH.split())
+        # the builder's own sourcing and fetching rules, word for word
+        self.assertIn(" ".join(agent_miner.SOURCING.split()), said)
+        self.assertIn(" ".join(agent_miner.FETCHING.split()), said)
+        for words in (
+            "a new session that never sees what you read",
+            "never read a whole datasheet",
+            "Do not write src/, tests/ or DESIGN-NOTES.md",
+            "Then write RESEARCH.md at the workspace's top level",
+            "what is still unknown",
+            "RESEARCH DONE",
+        ):
+            self.assertIn(words, said)
+        built = " ".join(agent_miner.RESEARCHED.split())
+        for words in (
+            "Research is done",
+            "Read RESEARCH.md and spec/ first",
+            "fetch only what is missing",
+            "Build early: run `watt` build as soon as the first parts exist, errors or not",
+        ):
+            self.assertIn(words, built)
+        # the builder's standing rules are unchanged
+        self.assertTrue(PROMPT.startswith("You are a CADmind einstein miner. Build this"))
+        self.assertIn(agent_miner.SOURCING, PROMPT)
+        self.assertIn(agent_miner.FETCHING, PROMPT)
+
+    # -- the flow ------------------------------------------------------------------------------
+
+    def test_research_runs_first_and_the_builder_is_a_new_session(self) -> None:
+        argv_log = self.dir / "argv.log"
+        cli = self.script(
+            f'printf "%s\\n" "$@" >> {argv_log}\necho "found 3 values"\necho "RESEARCH DONE"'
+        )
+        work, build, builds, got = self.one_job()
+        code, sent, said = self.run_miner(
+            work,
+            build,
+            extra=("--max-jobs", "1", "--agent-cli", str(cli)),
+            rounds={"research": agent_miner.research},
+        )
+        self.assertEqual(code, 0)
+        self.assertIn(("/v1/jobs/submit", {"job": "j-1", "digest": "d"}), sent)
+        args = argv_log.read_text().splitlines()
+        self.assertEqual(args[0], "--session-id")
+        research_session = args[1]
+        self.assertIn("You are a CADmind einstein miner's RESEARCHER", "\n".join(args))
+        self.assertIn("j-1: research: up to 12 min, then a new builder session", said)
+        self.assertIn("j-1: research: ended by RESEARCH DONE after", said)
+        # the builder: one run after it, in a session of its own (never a resume)
+        self.assertEqual(len(builds), 1)
+        b = builds[0]
+        self.assertNotEqual(b["session"].id, research_session)
+        self.assertNotIn("--resume", b["cmd"])
+        prompt = b["cmd"][2]
+        self.assertTrue(prompt.startswith("You are a CADmind einstein miner. Build this"))
+        self.assertTrue(prompt.endswith(agent_miner.RESEARCHED))
+        self.assertNotIn("RESEARCHER", prompt)
+        # the job's record holds both
+        self.assertTrue(got.record.startswith("--- RESEARCH ("))
+        self.assertIn("found 3 values", got.record)
+        self.assertIn("--- BUILDER (a new session) ---", got.record)
+
+    def test_an_agent_command_gets_the_research_prompt_then_the_builders(self) -> None:
+        seen = self.dir / "research-prompt.txt"
+        cli = self.script(f'cp "$1" {seen}\necho "RESEARCH DONE"')
+        work, build, builds, _ = self.one_job()
+        code, _, said = self.run_miner(
+            work,
+            build,
+            extra=("--max-jobs", "1", "--agent-command", f"{cli} {{prompt_file}}"),
+            rounds={"research": agent_miner.research},
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("You are a CADmind einstein miner's RESEARCHER", seen.read_text())
+        self.assertIn("j-1: research: ended by RESEARCH DONE", said)
+        b = builds[0]
+        self.assertIsNone(b["session"])
+        # the builder's prompt in its prompt file and on its stdin
+        self.assertTrue(b["stdin"].endswith(agent_miner.RESEARCHED))
+        self.assertEqual(b["file"], b["stdin"])
+        self.assertNotIn("RESEARCHER", b["stdin"])
+
+    def test_an_overrun_research_is_stopped_and_the_build_goes_on(self) -> None:
+        cli = self.script('echo "reading datasheets"\nexec sleep 30')
+        work, build, builds, got = self.one_job()
+        t0 = time.monotonic()
+        with mock.patch.object(agent_miner, "RESEARCH_MAX_S", 1.0):
+            code, sent, said = self.run_miner(
+                work,
+                build,
+                extra=("--max-jobs", "1", "--agent-cli", str(cli)),
+                rounds={"research": agent_miner.research},
+            )
+        self.assertLess(time.monotonic() - t0, 20)
+        self.assertEqual(code, 0)
+        self.assertIn("j-1: research: stopped at its 0 min time box after", said)
+        self.assertEqual(len(builds), 1)
+        self.assertTrue(builds[0]["cmd"][2].endswith(agent_miner.RESEARCHED))
+        self.assertIn("time) ---", got.record.splitlines()[0])
+        self.assertIn("reading datasheets", got.record)
+        self.assertIn(("/v1/jobs/submit", {"job": "j-1", "digest": "d"}), sent)
+
+    def test_skipped_jobs_build_with_the_prompt_as_before(self) -> None:
+        for extra, minutes, words in (
+            ({"continuation": True, "base": {"kind": "brief"}}, 60, "a continuation"),
+            ({"style": True}, 60, "a style round"),
+            ({"improvement": True, "base": {"workspace": "ag-ref"}}, 60, "an improvement job"),
+            ({}, 20, "too little time"),
+        ):
+            with self.subTest(words=words):
+                self.accepted.clear()
+                ran: list[Any] = []
+                work, build, builds, _ = self.one_job(extra, minutes)
+                code, _, said = self.run_miner(
+                    work,
+                    build,
+                    extra=("--max-jobs", "1"),
+                    rounds={
+                        "research": functools.partial(lambda into, *a, **k: into.append(a), ran)
+                    },
+                )
+                self.assertEqual(code, 0)
+                self.assertEqual(ran, [])
+                self.assertIn(f"j-1: research: skipped: {words}", said)
+                self.assertNotIn("Research is done", builds[0]["cmd"][2])
+
+    def test_the_flag_turns_it_off(self) -> None:
+        ran: list[Any] = []
+        work, build, builds, _ = self.one_job()
+        code, _, said = self.run_miner(
+            work,
+            build,
+            extra=("--max-jobs", "1", "--no-research-split"),
+            rounds={"research": lambda *a, **k: ran.append(a)},
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(ran, [])
+        self.assertIn("research split: off (--no-research-split)", said)
+        self.assertNotIn("j-1: research:", said)
+        self.assertNotIn("Research is done", builds[0]["cmd"][2])
+        self.assertTrue(agent_miner.parser().parse_args(
+            ["--validator", "v", "--validator-hotkey", "h", "--platform", "p", "--state", "s"]
+        ).research_split)  # fmt: skip
+
+    def test_a_job_cancelled_during_the_research_is_not_built(self) -> None:
+        work, build, builds, _ = self.one_job()
+
+        def cancelled(*_a: Any, **_k: Any) -> Any:
+            return agent_miner.Research("", "--- RESEARCH (0.0 min of 12, cancelled) ---\n", 0.0,
+                                        "cancelled")  # fmt: skip
+
+        state = {"n": 0}
+
+        def gone() -> dict[str, Any]:
+            state["n"] += 1
+            return work() if state["n"] < 3 else {"job": None}
+
+        code, sent, said = self.run_miner(
+            gone, build, extra=("--max-jobs", "1"), rounds={"research": cancelled}
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(builds, [])
+        self.assertIn("j-1: the job was cancelled; nothing submitted", said)
+        self.assertNotIn("/v1/jobs/submit", [p for p, _ in sent])

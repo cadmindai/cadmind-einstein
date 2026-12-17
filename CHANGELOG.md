@@ -7,6 +7,18 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **The reference miner researches, then builds, in two sessions.** A job's first agent session now only
+  researches: it finds and stores the sources of every bought part, standard, client-owned object and fit the device
+  depends on, records their values in spec/ as Watt wants, writes a short hand-over (`RESEARCH.md`: each value, its
+  source and page, what is still unknown) and ends with `RESEARCH DONE`. It has its own time box (a quarter of the
+  time left, at most 12 minutes) and is stopped past it. The builder then starts in a new session, without the pages
+  the research read in its context, told to read the hand-over and spec/, fetch only what is missing and run a
+  `watt` build as soon as the first parts exist, so the client's 3D view fills early. Style rounds, continuations,
+  improvement jobs and jobs with under 30 minutes left skip the research session. `--no-research-split` turns it
+  off. `docs/MINER.md` ("Research, then build") says how a run goes.
+
 ## [0.6.59] - 2026-12-17
 
 ### Removed

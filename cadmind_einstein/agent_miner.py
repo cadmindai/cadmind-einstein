@@ -34,6 +34,17 @@ The agent's last line must be ``DONE <digest>``, or it ends with
 ``REJECT <not-allowed|not-capable>: <message for the client>`` (the message runs to the
 end of its output, over several lines if it says more).
 
+**Research, then build** (``--no-research-split`` turns it off). A job's first session is a
+research session (:data:`RESEARCH`, :func:`research`): the same agent, tools and model, told to
+find and store the sources the device depends on, record their values in spec/ and write a short
+hand-over, :data:`HANDOFF_FILE`, ending with ``RESEARCH DONE``. It has its own time box
+(:func:`research_budget_s`: a quarter of the time left, at most 12 minutes) and is stopped at it.
+The builder then starts in a NEW session (never a resume of the research's), its prompt ending with
+:data:`RESEARCHED`: read the hand-over and spec/, fetch only what is missing, build early. A style
+round, a continuation, an improvement job, a job with no deadline or with under 30 minutes left
+skip it (:func:`research_skip`). An ``--agent-command`` agent gets the research prompt in its
+prompt file for its first run, then the builder's.
+
 There is no hand-over: an agent that ends without either while more than 10 minutes remain is
 resumed, up to :data:`MAX_RESUMES` times, and told to take the next most valuable piece. Only
 Claude Code's CLI can be resumed (``--session-id`` on the first run, ``--resume`` after:
@@ -246,9 +257,7 @@ ENDED_EXIT_S = 60.0
 """After the agent's output holds its ending (``DONE``, ``REJECT``, ``HOST_REFUSED``), how long its
 CLI has to exit on its own before the miner stops it and goes on with the job."""
 
-RULES = """You are a CADmind einstein miner. Build this client's device in the Watt workspace \
-`{ws}` (made from the brief), with the {server} MCP tools, the local `fetch_to_workspace` tool \
-and web search. Before you build a device that must fit a named product, find that product's \
+SOURCING = """Before you build a device that must fit a named product, find that product's \
 real geometry (its outline AND the positions and sizes of its buttons, ports, grilles, camera and \
 other protrusions), in this order: 1) the maker's drawing or CAD (Apple publishes dimensioned \
 drawings of its devices; board makers publish STEP files and mechanical PDFs); 2) a community case \
@@ -270,7 +279,22 @@ before the spec fixes a number, find that spread (a standard, the common variant
 source and design across it. A standard object's sizes (a USB plug or socket, a camera shoe or \
 tripod screw, a battery cell, a paper or card size, a rack or rail) come from `lookup_standard`, \
 each with the `from` to paste; what it does not list is the maker's drawing.
+"""
+"""Where the numbers a fit hangs on come from (the builder's rules, and the researcher's)."""
 
+FETCHING = """Prefer the maker's own product page, \
+datasheet or manual over retailer listings. Fetch maker pages and datasheets with \
+`fetch_to_workspace` when you have it (it downloads from this builder's own connection, which many \
+sites that block the hosted `fetch` answer; its source records add fetched_by = "builder"); the \
+hosted `fetch` remains available. A site that blocks both: move on. """
+"""How a source is fetched (the builder's rules, and the researcher's)."""
+
+RULES = (
+    """You are a CADmind einstein miner. Build this client's device in the Watt workspace \
+`{ws}` (made from the brief), with the {server} MCP tools, the local `fetch_to_workspace` tool \
+and web search. """
+    + SOURCING
+    + """
 Start with `watt_guide` (brief, then primer, then scope): that is the core. Then read, with \
 `watt_guide`, each topic your device needs, before you write what it covers: the primer's Topics \
 table names them and says when to read each, and a topic's rules bind whether you read it or not. \
@@ -293,11 +317,9 @@ what they asked is left unmet by your decision and said, W0265); each \
 thing the brief asks (brief/asks.toml when \
 present) is a need the device meets, never left out (Watt warns of one and lists it \
 to the client); every critical number sourced \
-(fetched into the project's assets/), never invented. Prefer the maker's own product page, \
-datasheet or manual over retailer listings. Fetch maker pages and datasheets with \
-`fetch_to_workspace` when you have it (it downloads from this builder's own connection, which many \
-sites that block the hosted `fetch` answer; its source records add fetched_by = "builder"); the \
-hosted `fetch` remains available. A site that blocks both: move on. Fetch only what the first \
+(fetched into the project's assets/), never invented. """
+    + FETCHING
+    + """Fetch only what the first \
 sketch needs, then build; the geometry of a product the device must fit is not left for later: \
 find it first (above). Before your first build, call `research_sources` when you have it and \
 reconcile: each stored source is cited by a value or named unused in DESIGN-NOTES.md with the \
@@ -443,6 +465,7 @@ hand-over: an unfinished project earns nothing. When the remaining work looks to
 its most valuable piece (one control, one hold), build it, test it, then take the next. The only \
 endings are `DONE`, `REJECT`, `HOST_REFUSED`, or `time_left` under 5 minutes.
 """
+)
 """The job's standing rules: the built-in prompt up to the job itself."""
 
 JOB = """
@@ -455,6 +478,86 @@ Brief:
 PROMPT = RULES + JOB
 """The built-in prompt in one piece: an ``--agent-command`` agent's whole prompt, and what a
 ``--prompt-file`` template replaces."""
+
+HANDOFF_FILE = "RESEARCH.md"
+"""The researcher's hand-over to the builder: a top-level note of the project, beside
+DESIGN-NOTES.md (the platform's ``write_file`` takes a top-level ``.md`` note); in no digest."""
+
+RESEARCH = (
+    """You are a CADmind einstein miner's RESEARCHER. A builder starts after you, in a new \
+session that never sees what you read: it reads only what you write into the Watt workspace \
+`{ws}` (made from the brief). Research; do not build. You have the {server} MCP tools, the local \
+`fetch_to_workspace` tool and web search, and about {minutes} minutes, until {deadline_utc} UTC: \
+check it with `time_left` (never guess it).
+
+Read `watt_guide` (brief, then primer), every file in brief/ (look at each client photo, \
+brief/photo-*, with `view_image`), and the guide topics that say how what you find is recorded \
+(`bought` for a bought part, `photos` for a product's geometry). Find every bought part, standard, \
+client-owned object and fit the device depends on, and the numbers the design hangs on. """
+    + SOURCING
+    + """Every critical number is sourced (fetched into the project's assets/), never invented. """
+    + FETCHING
+    + """Take each number from its page with `search_files` for the words, or `read_file` of a \
+part of it (`offset` and `limit`): never read a whole datasheet or a long page, and never fetch \
+what you will not cite.
+
+Record what you find in spec/ the way Watt wants it (the guide and `watt describe` say how): each \
+stored page or file as a source record; each value as a fact whose `from` cites that source with \
+its page or section, in the spec file that holds it (a bought part's on its hardware record, a \
+client-owned object's or a standard's in the world, a process's in making). A value you could not \
+source is a range a design must cover, or left out; never a guess. Run `watt` check and fix what \
+it says of your own records; what it says of parts not yet made is the builder's. Do not write \
+src/, tests/ or DESIGN-NOTES.md, do not build, and ask the client nothing: those are the \
+builder's.
+
+Then write """
+    + HANDOFF_FILE
+    + """ at the workspace's top level, short: one line per value (its name, the number \
+with its unit, the source id and page or section, the spec record that holds it); then what is \
+still unknown (what was looked for, where, and the range a design must cover); then each stored \
+source no value cites, and why. Before you end, call `research_sources` when you have it and check \
+that """
+    + HANDOFF_FILE
+    + """ accounts for every stored source. When spec/ already holds the project's sources \
+and values (a later round of a delivered project), research only what the newest brief files ask \
+that spec/ does not hold, and say so in """
+    + HANDOFF_FILE
+    + """.
+End before {deadline_utc} UTC with exactly one line, the last thing you write:
+RESEARCH DONE
+{models}
+Job: {job}
+Brief:
+{brief}
+"""
+)
+"""The research session's prompt (:func:`research`): the sourcing rules of :data:`RULES`, what to
+record where, and the hand-over file. ``{models}``: :func:`models_rule`."""
+
+RESEARCHED = (
+    """
+Research is done: a researcher before you read the brief, fetched the sources into assets/ and \
+recorded their values in spec/; """
+    + HANDOFF_FILE
+    + """ (top level) lists each value with its source and page, and what is still \
+unknown. Read """
+    + HANDOFF_FILE
+    + """ and spec/ first, not the stored sources again: fetch only what is missing, and \
+take a number from a stored page with `search_files` or a part of it (`read_file` with `offset` \
+and `limit`), never the whole page. The `research_sources` reconciling and DESIGN-NOTES.md are \
+yours. Build early: run `watt` build as soon as the first parts exist, errors or not, so the \
+client's live 3D view fills, and build again as parts are added.
+"""
+)
+"""What the builder's prompt ends with when a research session ran before it."""
+
+RESEARCH_SHARE = 0.25
+"""The research's time box: this share of the time the builder is told it has left ..."""
+RESEARCH_MAX_S = 12 * 60.0
+"""... and at most this long."""
+RESEARCH_MIN_LEFT_S = 30 * 60.0
+"""No research session with less than this left: the builder researches as it builds."""
+_RESEARCH_DONE = re.compile(r"^RESEARCH DONE\s*$", re.MULTILINE)
 
 
 PARTS = """A change file may end with a block from CADmind listing the parts the client \
@@ -1299,6 +1402,90 @@ def build(
     return got
 
 
+def research_skip(a: argparse.Namespace, work: Any, left_s: float) -> str:
+    """Why no research session runs before the builder on this job ('' when one does), with
+    ``left_s`` the time the builder is told it has left (0: the job has no deadline). The research
+    is for a project whose sources are not yet found: a style round reshapes a delivered device, a
+    continuation and an improvement job start from a project that holds its sources (the builder
+    reads them there), and with too little time the builder researches as it builds."""
+    w = work if isinstance(work, Mapping) else {}
+    if not getattr(a, "research_split", True):
+        return "off (--no-research-split)"
+    if w.get("style"):
+        return "a style round (the function, and its sources, are settled)"
+    if w.get("continuation"):
+        return "a continuation (the workspace holds the earlier builder's sources)"
+    if w.get("improvement"):
+        return "an improvement job (the workspace holds the delivered device's sources)"
+    if left_s <= 0:
+        return "the job has no deadline"
+    if left_s < RESEARCH_MIN_LEFT_S:
+        return f"too little time ({left_s / 60:.0f} min left)"
+    return ""
+
+
+def research_budget_s(left_s: float) -> float:
+    """The research's time box: :data:`RESEARCH_SHARE` of ``left_s``, at most
+    :data:`RESEARCH_MAX_S`."""
+    return min(RESEARCH_SHARE * left_s, RESEARCH_MAX_S)
+
+
+class Research:
+    """A research session's end: its output, its record for the job's log, how long it took and
+    how it ended (``done``: its ``RESEARCH DONE`` line; ``time``: stopped at its time box;
+    ``cancelled``: the job was cancelled; ``exit <code>``: it ended without the line)."""
+
+    def __init__(self, text: str, record: str, seconds: float, how: str) -> None:
+        self.text, self.record, self.seconds, self.how = text, record, seconds, how
+
+
+def research(
+    cmd: list[str],
+    *,
+    session: ClaudeSession | None,
+    cwd: Path,
+    stdin: str | None,
+    timeout_s: float,
+    watch: Any,
+    log: Any,
+    job: str,
+    env: Mapping[str, str] | None = None,
+) -> Research:
+    """The research session (:data:`RESEARCH`): one agent run, in a session of its own (the
+    builder's is a new one, never a resume of it), stopped at ``timeout_s`` -- the builder then
+    goes on with what is on disk. ``watch`` as for :func:`build`. A run that fails within
+    :data:`INSTANT_EXIT_S` never worked at all (:class:`AgentLaunchError`, as the builder's
+    first run)."""
+    t0 = time.monotonic()
+    try:
+        run = AgentRun(session.first(cmd) if session else cmd, cwd=cwd, stdin=stdin, env=env)
+    except OSError as e:
+        raise AgentLaunchError(f"{type(e).__name__}: {e}") from None
+    watch(run)
+    try:
+        out, err, timed_out = run.wait(timeout_s)
+    finally:
+        watch(None)
+    seconds = time.monotonic() - t0
+    code = getattr(getattr(run, "proc", None), "returncode", None)
+    code = code if isinstance(code, int) else None
+    cancelled = run.stopped.is_set() and not timed_out
+    done = bool(_RESEARCH_DONE.search(out))
+    if code not in (None, 0) and seconds < INSTANT_EXIT_S and not (cancelled or timed_out or done):
+        raise AgentLaunchError(
+            f"the agent exited {code} after {seconds:.0f} s; {output_tail(out, err)}"
+        )
+    how = "cancelled" if cancelled else "time" if timed_out else "done" if done else f"exit {code}"
+    said = {
+        "done": "ended by RESEARCH DONE",
+        "time": f"stopped at its {timeout_s / 60:.0f} min time box",
+        "cancelled": "stopped: the job was cancelled",
+    }.get(how, f"ended without RESEARCH DONE ({how}; {output_tail(out, err, 120)})")
+    log(f"{job}: research: {said} after {seconds / 60:.1f} min")
+    head = f"--- RESEARCH ({seconds / 60:.1f} min of {timeout_s / 60:.0f}, {how}) ---\n"
+    return Research(out, head + _record(out, err, code, timed_out), seconds, how)
+
+
 SETUP_ENV = "CADMIND_MINER_SETUP"
 """The environment variable naming this miner's setup (its model, its prompt), sent as ``setup``
 with every submit: a free label, kept with the attempt (``--setup`` overrides it)."""
@@ -1926,6 +2113,14 @@ def parser() -> argparse.ArgumentParser:
         action="store_false",
         help="no local fetch_to_workspace tool: the agent fetches through the platform only",
     )
+    ap.add_argument(
+        "--no-research-split",
+        dest="research_split",
+        action="store_false",
+        help="no research session before the builder: one session researches and builds "
+        "(default: a time-boxed research session first, then the builder in a new session that "
+        "reads only its results)",
+    )
     au.add_args(ap)
     return ap
 
@@ -1972,6 +2167,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     if setup:
         log(f"setup label: {setup!r} (sent with each submit)")
+    if not a.research_split:
+        log("research split: off (--no-research-split): one session researches and builds")
     if not a.no_version_check:
         check_latest(say=log)
     updater = au.from_args(a, log=log)
@@ -2117,6 +2314,11 @@ def main(argv: list[str] | None = None) -> int:
                 f"{job}: the builder is told {told_minutes} min: {reserve / 60:.0f} min kept "
                 "for the self-review"
             )
+        # a research session first (its own time box), then the builder in a new session
+        left_s = told_ms / 1000 - time.time() if deadline_ms else 0.0
+        no_research = research_skip(la, work, left_s)
+        if no_research and getattr(la, "research_split", True):
+            log(f"{job}: research: skipped: {no_research}")
         # the job's own deadline for `time_left` (none written: it says no deadline is set)
         deadline = deadline_file(la)
         if deadline is not None:
@@ -2182,18 +2384,71 @@ def main(argv: list[str] | None = None) -> int:
         rnd: sr.SelfReview | None = None
         launch_error = ""
         try:
-            got = build(
-                cmd,
-                session=session_for(la),
-                cwd=on.work_dir,
-                stdin=prompt if la.agent_command else None,
-                timeout_s=minutes * 60,
-                deadline_ms=told_ms or deadline_ms,
-                watch=watch,
-                log=log,
-                job=job,
-                env=agent_env(la),
-            )
+            found: Research | None = None
+            if not no_research:
+                budget = research_budget_s(left_s)
+                box_ms = int((time.time() + budget) * 1000)
+                tell(box_ms)  # `time_left` and every `watt` answer say the research's box
+                asked = RESEARCH.format(
+                    **{
+                        **fields,
+                        "minutes": int(budget // 60),
+                        "deadline_utc": time.strftime("%H:%M", time.gmtime(box_ms / 1000)),
+                        "models": models_rule(work if isinstance(work, dict) else {}),
+                    }
+                )
+                _write_private(prompt_file, asked)
+                log(f"{job}: research: up to {budget / 60:.0f} min, then a new builder session")
+                found = research(
+                    agent_argv(
+                        la,
+                        prompt=asked,
+                        prompt_file=prompt_file,
+                        mcp_file=on.mcp_file,
+                        ws=ws,
+                        job=job,
+                    ),
+                    session=session_for(la),
+                    cwd=on.work_dir,
+                    stdin=asked if la.agent_command else None,
+                    timeout_s=budget,
+                    watch=watch,
+                    log=log,
+                    job=job,
+                    env=agent_env(la),
+                )
+                tell(told_ms)
+                # the builder's prompt and time, from now
+                now = time.time()
+                minutes = max(10, int((deadline_ms / 1000 - now) / 60) - 3)
+                fields["minutes"] = max(10, int((told_ms / 1000 - now) / 60) - 3)
+                prompt = template.format(**fields) + RESEARCHED
+                _write_private(prompt_file, prompt)
+                cmd = agent_argv(
+                    la,
+                    prompt=prompt,
+                    prompt_file=prompt_file,
+                    mcp_file=on.mcp_file,
+                    ws=ws,
+                    job=job,
+                )
+            if found is not None and (found.how == "cancelled" or cancel.is_set()):
+                got = Build("", "", timed_out=False, cancelled=True)
+            else:
+                got = build(
+                    cmd,
+                    session=session_for(la),
+                    cwd=on.work_dir,
+                    stdin=prompt if la.agent_command else None,
+                    timeout_s=minutes * 60,
+                    deadline_ms=told_ms or deadline_ms,
+                    watch=watch,
+                    log=log,
+                    job=job,
+                    env=agent_env(la),
+                )
+            if found is not None:
+                got.record = found.record + "\n--- BUILDER (a new session) ---\n" + got.record
             if overrun is not None:
                 overrun.cancel()
                 real_deadline()  # the self-review's corrections see the job's real deadline

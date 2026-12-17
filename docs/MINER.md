@@ -1270,6 +1270,38 @@ The miner takes Bittensor's usual flags (`--wallet.name`, `--wallet.hotkey`, `--
 `--netuid`, `--logging.debug`); the dashed `--wallet-name` and `--wallet-hotkey` of earlier releases still work. With
 `--netuid` it checks once at startup that your hotkey is registered.
 
+### Research, then build (on by default)
+
+The reference miner splits a job into two agent sessions, so the pages the agent reads while it researches do not
+stay in its context for the whole build:
+
+1. **A research session** runs first, with the same agent CLI, model, tools and MCP config as the builder. Its
+   prompt (`RESEARCH` in `agent_miner.py`) carries the builder's own rules for finding and storing sources, word for
+   word, and asks it to read the brief and the guide topics it needs; find every bought part, standard, client-owned
+   object and fit the device depends on; store each source in the project's assets and record each value in spec/,
+   cited, as Watt wants; take each number with `search_files` or a part of a page, never a whole datasheet; and write
+   a short hand-over, `RESEARCH.md` at the project's top level (beside `DESIGN-NOTES.md`, in no digest): each value
+   with its unit, source and page, the spec record that holds it, what is still unknown, and each stored source no
+   value cites. It writes no src/ or tests/, does not build and asks the client nothing, and ends with a
+   `RESEARCH DONE` line. It is time-boxed: a quarter of the time the builder is told it has, at most 12 minutes;
+   `time_left` and every `watt` answer say that box. Past it the miner stops the session (as it stops a cancelled
+   one), and the build goes on with what is on disk.
+2. **The builder** then starts in a **new session**, never a resume of the research's, on the usual prompt with one
+   paragraph added: research is done; read `RESEARCH.md` and spec/ first, fetch only what is missing, and build
+   early -- a `watt` build as soon as the first parts exist, errors or not, so the client's live 3D view fills, and
+   again as parts are added. Its resumes, self-review and checks run as before.
+
+The research session is skipped (one `research: skipped: <why>` line) on a style round, a continuation (the workspace
+holds the earlier builder's sources; it continues or starts over from its base), an improvement job (the delivered
+device's sources are in its workspace), a job with no deadline, and when under 30 minutes are left. A later round of
+a delivered project is not marked on `work`, so the research session runs there too and is told to research only
+what the newest brief files ask that spec/ does not already hold. The job's log (`logs/<job>.txt`) holds the research
+session's output first, headed with its minutes and how it ended (`done`, `time`, `cancelled` or its exit), then the
+builder's; the miner logs `research: up to N min`, then `research: ended by RESEARCH DONE after N min` or
+`research: stopped at its N min time box`. An `--agent-command` agent gets the research prompt in its prompt file
+(and on stdin) for its first run, then the builder's. A `--prompt-file` template replaces the builder's prompt only.
+`--no-research-split` turns the split off: one session researches and builds, as before.
+
 The final pass of earlier releases is removed: after the agent's `DONE` the miner goes straight to its other rounds,
 its deliverable check and the submit. `--final-pass`, `--final-review` and `--final-pass-minutes` are still accepted
 and ignored (the miner logs one line), so an existing start command runs unchanged.
