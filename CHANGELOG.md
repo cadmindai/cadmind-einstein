@@ -7,6 +7,19 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.58] - 2026-12-17
+
+### Changed
+
+- **The builder writes the intent brief where Watt asks for it** (W0264, Watt language 0.26 on). The use walk-through
+  now ends in needs: each thing the client will expect of the device that their words do not say is a need with
+  `intent`, written before any geometry, with a must and a test like a need that quotes them. That covers how it is
+  handled (charged, carried, stored, looked after) and, first, that it does its job as the client will judge it in
+  use: read from where it is read, passes what it must pass, clears what moves near it. The must that keeps an intent
+  line covers the whole line, with loads and reaches taken from the world (a hand brushing past, a cable's bent plug),
+  never sized to pass. One that cannot be kept beside what the client asked is left unmet by the builder's own
+  decision and listed to the client (W0265). On a Watt that does not ask for it, nothing changes.
+
 ## [0.6.57] - 2026-12-16
 
 ### Changed
