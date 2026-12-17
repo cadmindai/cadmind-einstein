@@ -7,6 +7,28 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.59] - 2026-12-17
+
+### Removed
+
+- **The reference miner's final pass** (the independent review after the builder's `DONE`, and the builder's reread
+  of its work). After `DONE` the miner goes straight to its other rounds (the self-review when on, the answers and
+  deliverable checks) and the submit, as before the pass existed. The builder is no longer told an earlier deadline
+  to make room for it, and `logs/<job>.final-pass.json` is no longer written.
+  - `--final-pass`, `--final-review` and `--final-pass-minutes` are still accepted, with any value, and ignored: the
+    miner logs `final pass removed in 0.6.59; flag ignored` once at startup, so an existing start command runs
+    unchanged.
+  - The builder's `research_sources` tool stays; its listing now lives in `cadmind_einstein.research`.
+
+### Changed
+
+- **The reference miner previews the guard before its final run.** As soon as its tests pass, and again before
+  the final `report`, the agent runs `watt` test with `mutate` and `preview`, Watt's quick look at each must's first
+  mutants (minutes, never recorded). It strengthens every must listed as "no kill yet" or "nothing reached" in one
+  pass, then previews again, instead of finding weak tests only in the final guard. It does the same for a must a
+  running guard reports with "no kill yet". On a platform whose Watt does not take `preview`, the agent skips it.
+  `docs/MINER.md` lists the option with the `watt` tool.
+
 ## [0.6.58] - 2026-12-17
 
 ### Changed

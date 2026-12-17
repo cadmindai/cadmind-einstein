@@ -1799,9 +1799,9 @@ def corrector(
 
 
 REMOVED_FLAGS = ("--final-pass", "--final-review", "--final-pass-minutes")
-"""Flags of the final pass, removed in 0.6.51: still accepted (with any value), so a start command
+"""Flags of the final pass, removed in 0.6.59: still accepted (with any value), so a start command
 written for an earlier release runs unchanged, and ignored with one line in the log."""
-REMOVED_NOTE = "final pass removed in 0.6.51; flag ignored"
+REMOVED_NOTE = "final pass removed in 0.6.59; flag ignored"
 
 
 def removed_dest(flag: str) -> str:

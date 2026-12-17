@@ -107,7 +107,7 @@ class TestInTheMiner(unittest.TestCase):
         self.assertEqual(told["real"], told["told"])
         self.assertEqual(said.count(agent_miner.REMOVED_NOTE), 1)
         self.assertIn(
-            "final pass removed in 0.6.51; flag ignored: --final-pass, --final-review, "
+            "final pass removed in 0.6.59; flag ignored: --final-pass, --final-review, "
             "--final-pass-minutes",
             said,
         )
