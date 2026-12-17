@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.60] - 2026-12-17
+
 ### Changed
 
 - **The reference miner researches, then builds, in two sessions.** A job's first agent session now only
