@@ -137,6 +137,16 @@ re-executes itself on the same command line. A job already accepted is always bu
 first; a job offered while an update is pending is accepted after the restart. A failed update
 returns to the previous commit and the miner keeps running. ``--no-auto-update`` or
 ``CADMIND_MINER_AUTO_UPDATE=0`` turns it off.
+
+**Several model providers** (``--model-proxy CONFIG``, else ``$CADMIND_MINER_MODEL_PROXY``; off by
+default; :mod:`.model_proxy`). The miner starts a local model proxy as its child, on 127.0.0.1,
+waits until it answers, and points the agent at it (:func:`agent_env`: ``ANTHROPIC_BASE_URL`` and
+a per-start local token as ``ANTHROPIC_AUTH_TOKEN``; the agent's own ``ANTHROPIC_API_KEY`` is left
+out). The proxy sends each model request to the first upstream of its config that answers, so an
+outage or a usage cap at one provider does not stop the agent. It is started again if it died, and
+stopped with the miner. A provider stop still works as without it: when every upstream failed, the
+agent gets the last upstream's own error, and the miner waits for its agent to answer again
+(:func:`recheck_agent`), each check going through the proxy to every upstream.
 """
 
 from __future__ import annotations
@@ -164,6 +174,7 @@ from typing import Any
 
 from . import __spec_version__, __version__
 from . import auto_update as au
+from . import model_proxy as mp
 from . import self_review as sr
 from .answers import check as answers_check
 from .cli import (
@@ -925,10 +936,17 @@ def setting_sources(a: argparse.Namespace) -> str:
 
 def agent_env(a: argparse.Namespace, base: Mapping[str, str] | None = None) -> dict[str, str]:
     """The agent's environment: the miner's own (``base``), plus :data:`ISOLATION_ENV` for Claude
-    Code's CLI. An ``--agent-command`` agent gets the environment unchanged."""
+    Code's CLI. An ``--agent-command`` agent gets the environment unchanged. With a model proxy
+    (``--model-proxy``), either agent gets the proxy's address and local token instead of a key
+    of its own (:data:`.model_proxy.AGENT_ENV_DROP`)."""
     env = dict(os.environ if base is None else base)
     if not a.agent_command:
         env.update(ISOLATION_ENV)
+    proxy = getattr(a, "model_proxy_env", None)
+    if proxy:
+        for k in mp.AGENT_ENV_DROP:
+            env.pop(k, None)
+        env.update(proxy)
     return env
 
 
@@ -2205,11 +2223,52 @@ def parser() -> argparse.ArgumentParser:
         "(default: a time-boxed research session first, then the builder in a new session that "
         "reads only its results)",
     )
+    ap.add_argument(
+        "--model-proxy",
+        type=Path,
+        default=os.environ.get(MODEL_PROXY_ENV) or None,
+        help="a model proxy config (TOML): the agent's model requests go through a local proxy "
+        "that fails over between several providers (docs/MINER.md, 'Several model providers "
+        f"with automatic failover'; default: ${MODEL_PROXY_ENV}, else none)",
+    )
     au.add_args(ap)
     return ap
 
 
+MODEL_PROXY_ENV = "CADMIND_MINER_MODEL_PROXY"
+"""The environment variable naming a model proxy config, when ``--model-proxy`` is not given."""
+
+
+def start_model_proxy(
+    a: argparse.Namespace, *, log: Callable[[str], None]
+) -> tuple[mp.ProxyProcess | None, str]:
+    """The model proxy for ``--model-proxy`` (None without it) and why it could not start ('').
+    Once it answers, the agent's environment points at it (``a.model_proxy_env``)."""
+    if not getattr(a, "model_proxy", None):
+        return None, ""
+    proxy = mp.ProxyProcess(
+        a.model_proxy,
+        pid_file=Path(a.state) / "model-proxy.pid",
+        log_file=Path(a.state) / "logs" / "model-proxy.log",
+        say=log,
+    )
+    why = proxy.start()
+    if why:
+        return None, why
+    a.model_proxy_env = proxy.env()
+    return proxy, ""
+
+
 def main(argv: list[str] | None = None) -> int:
+    proxies: list[mp.ProxyProcess] = []
+    try:
+        return _main(argv, proxies)
+    finally:
+        for proxy in proxies:
+            proxy.stop()
+
+
+def _main(argv: list[str] | None, proxies: list[mp.ProxyProcess]) -> int:
     args = sys.argv[1:] if argv is None else list(argv)
     ap = parser()
     a = ap.parse_args(args)
@@ -2319,10 +2378,24 @@ def main(argv: list[str] | None = None) -> int:
             "--agent-command) and start it again"
         )
         return 2
+    proxy, why_not = start_model_proxy(a, log=log)
+    if why_not:
+        log(f"cannot start: the model proxy ({a.model_proxy}): {why_not}")
+        return 2
+    if proxy is not None:
+        proxies.append(proxy)
+
+    def proxy_up() -> None:
+        """The model proxy is started again if it died (a job or a check would fail without)."""
+        if proxy is not None:
+            why = proxy.ensure()
+            if why:
+                log(f"model proxy: could not start it again: {why}")
 
     def agent_answers() -> str:
         """Why the agent does not answer the test prompt ('' when it does): at startup, and again
         after a model provider stopped it on a job (:func:`provider_stop`)."""
+        proxy_up()
         probe_file = a.state / "probe.txt"
         _write_private(probe_file, PROBE_PROMPT)
         return probe_agent(
@@ -2736,6 +2809,7 @@ def main(argv: list[str] | None = None) -> int:
                 keep_admitted(call, take, log=log)
             time.sleep(5)
             continue
+        proxy_up()
         ran = run_job(work, lane, poll=lambda: work_poll()[1])
         if ran == "skipped":
             continue

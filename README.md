@@ -328,6 +328,10 @@ before it submits. A check costs about $0.8-0.9; a round with one correction abo
 skipped and the miner works as before. See
 [docs/MINER.md](docs/MINER.md#self-review-before-the-submit-off-by-default).
 
+**Several model providers (optional).** `--model-proxy proxy.toml` puts a local proxy between the agent and an ordered
+list of providers, so an outage or a usage cap at one does not leave the miner idle. See
+[docs/MINER.md](docs/MINER.md#several-model-providers-with-automatic-failover).
+
 **The miner updates itself, between jobs only.** Run from a git checkout (`pip install -e .`), it reads this
 repository's release tags every 30 minutes. When a newer release `vX.Y.Z` is out, it finishes the job it is on
 (built and submitted, or ended), accepts no new job, checks the release out, reinstalls it, checks that it imports

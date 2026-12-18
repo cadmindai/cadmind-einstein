@@ -7,6 +7,19 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The reference miner can fail over between model providers** (optional; `--model-proxy CONFIG`, or
+  `CADMIND_MINER_MODEL_PROXY`). The miner starts a local proxy (`cadmind_einstein/model_proxy.py`, standard library
+  only, `python -m cadmind_einstein.model_proxy --config proxy.toml`) on 127.0.0.1 and points the agent at it. Each
+  model request goes to the first upstream of the config that answers: a capacity error tries the same upstream's
+  next model (e.g. Sonnet, then Opus), an auth, credit or server error the next upstream, before a byte reaches the
+  agent. A failed upstream or model is tried last for a cool-down; a session moved to a fallback stays there for its
+  prompt cache; per-upstream model ids, header and beta drops; one usage line per request, with no key and no
+  prompt text. Keys are read from files or environment variables, never from the config. Without the flag nothing
+  changes. `docs/MINER.md` ("Several model providers with automatic failover") has the config reference and three
+  examples.
+
 ## [0.6.61] - 2026-12-17
 
 ### Changed

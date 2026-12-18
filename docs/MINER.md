@@ -1386,6 +1386,182 @@ To run it under a supervisor: a systemd user unit is in
 the opt-in updater. Hardware needs are small (the CAD work runs on the hosted Watt service): see
 [`../min_compute.yml`](../min_compute.yml).
 
+### Several model providers with automatic failover
+
+An agent that loses its model provider stops working: an outage, an overloaded model or a usage cap leaves the
+miner idle, and a job it is building can run out of time. With `--model-proxy CONFIG` (or
+`CADMIND_MINER_MODEL_PROXY=CONFIG` in its environment) the reference miner runs a small local proxy
+(`cadmind_einstein/model_proxy.py`, standard library only) between the agent and several providers, so the agent
+keeps working on the next one. Without the flag nothing changes.
+
+**How it works.**
+
+- **The miner starts the proxy as its child**, on `127.0.0.1` only, waits until it answers, and points the agent at
+  it: `ANTHROPIC_BASE_URL=http://127.0.0.1:PORT`, with a local token made at each start as `ANTHROPIC_AUTH_TOKEN`.
+  The agent's own `ANTHROPIC_API_KEY` (and a Bedrock or Vertex route) is left out of its environment: the proxy holds
+  the providers' keys, and answers only a request that carries its local token. The miner starts the proxy again if
+  it died, stops it when the miner stops, and stops one an earlier run left (after an update). The proxy's output,
+  one line per request, is appended to `STATE/logs/model-proxy.log`.
+- **Upstreams and their models.** The config lists **upstreams** in order: any service that speaks the Anthropic
+  Messages API. Each can map the model the agent asks for to an ordered list of its own model ids: the first is that
+  model on this upstream, the others are its **secondary models** (e.g. Sonnet, then Opus). A request is tried on
+  the first upstream's list, then the next upstream's, and so on.
+- **Before the first byte** of an answer reaches the agent, a failure is invisible to it: the same request goes on,
+  unchanged but for its model id and the upstream's own headers and key. What each failure does:
+
+  | Failure | What the proxy does |
+  |---|---|
+  | **Capacity or availability**: 408, 409, 429, 503, 504, 529, an answer saying the model is unavailable, overloaded or cooling, no first byte within `first_byte_s` | that model on that upstream cools down for `cool_s` and is marked degraded; **the next model of the same upstream's list** is tried, then the next upstream |
+  | **The upstream**: no connection, 401 or 403 (auth), 402 or any answer about credit, balance, billing, quota or a usage limit, 500, 502 and other 5xx | the whole upstream cools down for `cool_s`; its other models are skipped; **the next upstream** is tried |
+  | **The request**: any other 4xx (e.g. a header or a field this upstream does not accept) | **the next upstream** is tried; nothing cools down |
+  | **A dropped connection** (reset, closed before an answer) | the same model on the same upstream again, up to `drop_retries` times, then as an upstream failure |
+
+  When every candidate failed, the agent gets the **last upstream's own answer**, status and body, as it would
+  without the proxy (or a 502 when no upstream answered at all).
+- **Cooling and degraded models are tried last, never refused**, so a short outage everywhere does not stop the
+  agent. A model degraded in the last `degraded_s` (it ran out of capacity) is tried last by **new sessions**, so a
+  new session starts on the next model of its list and keeps its prompt cache there.
+- **After the first byte** an answer cannot be replayed: a failure mid-stream cuts the agent's answer, as it would
+  without the proxy, and cools that model on that upstream, so the agent CLI's own retry lands on the next one.
+- **Sticky sessions.** A session (Claude Code's session id header) that a fallback served (a secondary model or a
+  later upstream) stays there for `sticky_s` after its last request, so its prompt cache is not rebuilt at each
+  switch, and a history another provider signed is not sent back to the first. The cool-downs, degraded marks and
+  sticky sessions are kept in memory only.
+- **Provider stops still work.** When every upstream failed, the agent CLI reports the last upstream's error, and
+  the miner handles it as before: the agent's output is not sent as the builder's words, no further job is taken,
+  and the startup check is run again with its waits until the agent answers. Each check goes through the proxy to
+  every upstream, cooling or not.
+- **The usage log.** One JSON line per request: the model asked for, the upstream and model that served it, the
+  status, the time to the first byte and in all, the token usage when the upstream reported it, and each failed
+  attempt (upstream, model, status, kind, the error type). It never holds a key, a header, a session id or any
+  request or answer text.
+
+**Run it on its own** to check a config (`--check` reads it and its keys, and prints the upstreams without the
+keys), or to use it with an agent the miner does not start:
+
+```bash
+python -m cadmind_einstein.model_proxy --config ~/.config/cadmind-einstein/proxy.toml --check
+python -m cadmind_einstein.model_proxy --config ~/.config/cadmind-einstein/proxy.toml [--port 8787]
+```
+
+Started this way, it checks no local token unless `CADMIND_MODEL_PROXY_TOKEN` is set in its environment; set one
+on a machine other users share.
+
+**Config reference** (TOML). Keys are never in the config: each upstream names a file (`key_file`, mode 0600) or an
+environment variable (`key_env`); a key written in the config is refused.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `port` | `8787` | the local port; `0`: the miner picks a free one |
+| `cool_s` | `60` | how long a failed model or upstream is tried last |
+| `sticky_s` | `21600` | how long a session served by a fallback stays there after its last request |
+| `degraded_s` | `1800` | how long new sessions start below a model that ran out of capacity |
+| `first_byte_s` | `120` | no answer's first byte in this time: a capacity failure |
+| `read_s` | `900` | the longest silence within an answer |
+| `drop_retries` | `2` | retries of a dropped connection on the same model |
+| `session_header` | `x-claude-code-session-id` | the request header naming the agent's session |
+| `usage_log` | none | a file the usage lines are appended to (they also go to `STATE/logs/model-proxy.log`) |
+| `host` | `127.0.0.1` | loopback only: any other address is refused |
+| `[[upstream]]` | | one table per upstream, in the order they are tried |
+| `name` | | a short name, shown in the log and the `x-model-proxy-upstream` answer header |
+| `base_url` | | the API root, without `/v1` |
+| `key_file` or `key_env` | | where its key is read, once at start |
+| `auth` | `x-api-key` | how the key is sent: `x-api-key` or `bearer` (`Authorization: Bearer`) |
+| `model_ids` | `as-is` | how a model id is written for it: `as-is`; `dashed` (`claude-sonnet-5-5`); `openrouter` (`anthropic/claude-sonnet-5.5`) |
+| `[upstream.models]` | | the asked model -> one model id, or a list: that model, then its secondary models |
+| `drop_headers` | `[]` | request headers not sent to this upstream |
+| `drop_betas` | `[]` | `anthropic-beta` values not sent to this upstream (some gateways refuse a beta) |
+| `headers` | `{}` | extra headers sent to it (never a credential) |
+
+A model the `models` table does not name goes to each upstream under its own id, written as `model_ids` says.
+
+**A secondary model can cost more.** Opus costs more per token than Sonnet, so a list that falls back from Sonnet to
+Opus can raise your bill while the first model is out; and a session stays on the model it moved to for
+`sticky_s`. Choose the order knowingly, and check each provider's prices. A secondary model below the
+[baseline](#the-baseline-sonnet-55-at-effort-high) can lower what you deliver: read [Trying a new
+setup](#trying-a-new-setup) first.
+
+**Follow each provider's terms and data policies.** Every upstream you list receives the agent's requests: the
+client's brief, the project's files and the tool results. Use only providers, plans and agreements that allow this
+use, and check how each one keeps and uses the data it is sent (see [Your model provider's terms are your
+responsibility](#your-model-providers-terms-are-your-responsibility)). The providers below are configuration
+examples only, not recommendations; their URLs and model ids are as they publish them at the time of writing, so
+check their own documentation.
+
+**Example 1: SayGM first (Sonnet, then Opus), OpenRouter as the fallback.**
+
+```toml
+port = 0
+
+[[upstream]]
+name = "saygm"
+base_url = "https://api.saygm.com"
+key_file = "~/.config/cadmind-einstein/saygm.key"
+auth = "x-api-key"
+model_ids = "dashed"
+# drop_betas = ["..."]    # a beta header this upstream refuses, if any
+
+[upstream.models]
+"claude-sonnet-5-5" = ["claude-sonnet-5-5", "claude-opus-5-5"]
+
+[[upstream]]
+name = "openrouter"
+base_url = "https://openrouter.ai/api"
+key_file = "~/.config/cadmind-einstein/openrouter.key"
+auth = "bearer"
+model_ids = "openrouter"
+```
+
+A Sonnet request goes to SayGM's Sonnet; on a capacity error to SayGM's Opus; when both are out, or SayGM is
+unreachable, refuses the key or has no credit, to OpenRouter's `anthropic/claude-sonnet-5.5`.
+
+**Example 2: Anthropic's API (Sonnet, then Opus), OpenRouter as the fallback.**
+
+```toml
+port = 0
+
+[[upstream]]
+name = "anthropic"
+base_url = "https://api.anthropic.com"
+key_env = "ANTHROPIC_API_KEY"
+auth = "x-api-key"
+
+[upstream.models]
+"claude-sonnet-5-5" = ["claude-sonnet-5-5", "claude-opus-5-5"]
+
+[[upstream]]
+name = "openrouter"
+base_url = "https://openrouter.ai/api"
+key_file = "~/.config/cadmind-einstein/openrouter.key"
+auth = "bearer"
+model_ids = "openrouter"
+```
+
+The proxy reads `ANTHROPIC_API_KEY` from the miner's environment at start; the agent itself no longer gets it.
+
+**Example 3: OpenRouter only, with a model ladder.**
+
+```toml
+port = 0
+
+[[upstream]]
+name = "openrouter"
+base_url = "https://openrouter.ai/api"
+key_file = "~/.config/cadmind-einstein/openrouter.key"
+auth = "bearer"
+model_ids = "openrouter"
+
+[upstream.models]
+"claude-sonnet-5-5" = ["anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5"]
+```
+
+One provider, so no failover between providers: a Sonnet request that meets a capacity error is sent to Opus, and
+new sessions start on Opus while Sonnet is marked degraded.
+
+Then start the miner with `--model-proxy ~/.config/cadmind-einstein/proxy.toml` (keep its `--model`; the proxy maps
+it). It logs `model proxy: listening on 127.0.0.1:PORT; upstreams ...` at startup; a config it cannot use (a
+missing key, a non-loopback `host`) stops it at startup with the reason.
+
 ### Updates (automatic, between jobs)
 
 The reference miner keeps itself on the newest release, and **never updates during a job**.
