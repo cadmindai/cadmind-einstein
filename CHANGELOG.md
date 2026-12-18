@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.62] - 2026-12-18
+
 ### Added
 
 - **The reference miner can fail over between model providers** (optional; `--model-proxy CONFIG`, or
