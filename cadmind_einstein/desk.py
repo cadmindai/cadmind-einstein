@@ -156,6 +156,7 @@ from .scoring import (
     rating_of,
     record_of,
 )
+from .shadow import Shadow
 from .similarity import CopyCheck, CopyPolicy, Entry, fingerprint
 from .size import run_counts
 from .store import Store
@@ -806,6 +807,9 @@ class Attempt:
     gate_started_ms: int = 0
     """when ``gate_run`` started: a run taken up again keeps what is left of its budget"""
     gate_timeouts: int = 0
+    """how many of the validator's guard runs on this attempt did not finish: stopped by the
+    validator at their budget, by Watt at its wall clock, or at the job's compute budget (each
+    also a ``gate-timeout`` event)"""
     gate_budget_s: float = 0.0
     """the budget the validator's guard run on this attempt is given (0: not set yet): the least
     budget, or more for a design whose miner's own run was long, or the most after a run that did
@@ -1176,6 +1180,7 @@ class Desk:
         lanes_open: bool = False,
         sync_s: float = SYNC_S,
         grant_per_min: int = GRANT_PER_MIN,
+        shadow_spot: bool = False,
     ) -> None:
         from .improvement import ImprovementBook  # noqa: PLC0415 -- it reads votes
 
@@ -1372,6 +1377,18 @@ class Desk:
         self._retry_at: dict[str, float] = {}
         self._stop = threading.Event()
         self._heart: threading.Thread | None = None
+        self.shadow: Shadow | None = None
+        """the shadow spot checks and the refusal log (:mod:`.shadow`, the daemon's
+        ``--shadow-spot``): None, the default, runs and keeps none"""
+        if shadow_spot:
+            self.shadow = Shadow(
+                platform,
+                store,
+                now_ms=self.now_ms,
+                ours=self._ours,
+                event=self._event,
+                archive=archive,
+            )
         if store is not None:
             self._load()
 
@@ -3711,6 +3728,8 @@ class Desk:
         archive goes, and nothing more is archived of it (:meth:`.archive.Archive.forget`). The
         store's own rows age out as before (``DONE_KEEP_MS``); its scores are in the reports."""
         gone = self.archive.forget(job_id) if self.archive is not None else False
+        if self.shadow is not None:
+            self.shadow.forget(job_id)
         self._event("forgotten", job_id, archive=bool(gone))
         return {"job": job_id, "forgotten": True}
 
@@ -4863,6 +4882,7 @@ class Desk:
         self._spawn_overrides(now)
         self._watch_rejudges()
         self._spawn_flush()
+        self._spawn_shadow()
         with self._lock:
             revoke = bool(self._revoke)
             sweep = any(int(r.get("next_ms", 0)) <= now for r in self._sweep.values())
@@ -5684,6 +5704,8 @@ class Desk:
                 row["tries"] = int(row.get("tries", 0)) + 1
                 if kind == "permanent":
                     row["permanent"] = int(row.get("permanent", 0)) + 1
+                if kind == "busy":
+                    self._shadow_give_way()  # should the run on that workspace be a shadow run
                 cap = GRANT_BUSY_RETRY_MAX_S if kind == "busy" else GRANT_RETRY_MAX_S
                 delay = min(cap, GRANT_RETRY_S * 2 ** min(row["tries"] - 1, 30))
                 row["next_ms"] = now + int(delay * 1000)
@@ -5983,6 +6005,72 @@ class Desk:
             with self._lock:
                 self._judging.discard(job.job)
         self._spawn_flush()
+        self._shadow_after(job, a)
+
+    # -- the shadow spot check (:mod:`.shadow`) ----------------------------------------------------
+
+    def _shadow_after(self, job: Job, a: Attempt) -> None:
+        """Once a judgement has returned: when it left a final verdict (delivered, or a worked
+        attempt that did not pass) on a calibration job whose fork is kept, queue the job's
+        shadow spot check at the gate's digest. The verdict, the score and the result are saved
+        by then, and nothing here changes them; it never raises."""
+        if self.shadow is None:
+            return
+        with contextlib.suppress(Exception):
+            with self._lock:
+                result = job.result if isinstance(job.result, Mapping) else {}
+                fork = str(result.get("workspace") or "")
+                digest = str(result.get("digest") or "")
+                final = (
+                    job.kind == "client"
+                    and bool(job.calibration)
+                    and job.state == "done"
+                    and bool(job.attempts)
+                    and job.attempts[-1] is a
+                    and a.kind in ("pass", "gate", "timeout")
+                    and bool(fork)
+                    and fork == a.fork
+                )
+                verdict = "pass" if a.kind == "pass" else "fail"
+            if final:
+                self.shadow.queue(job.job, digest, fork, verdict)
+
+    def _shadow_ready(self, row: Mapping[str, Any]) -> bool:
+        """Whether a queued shadow check may start (under the lock): the platform took the job's
+        result, and a delivery's vote is no longer pending where this validator votes -- the
+        platform reads the fork for both."""
+        job = self.jobs.get(str(row.get("job") or ""))
+        if job is None or job.state != "done" or job.job in self._outbox:
+            return False
+        reviewer = self.reviewer
+        if row.get("verdict") == "pass" and reviewer is not None and reviewer.active:
+            mine = [r for r in reviewer.queue() if r.get("job") == job.job]
+            return bool(mine) and all(r.get("state") != "pending" for r in mine)
+        return True
+
+    def _spawn_shadow(self) -> None:
+        """Start the next shadow check, one at a time and only while no job is being judged (the
+        lowest priority: it takes no lane a judgement could use). Rows that waited a day are
+        dropped, old ones pruned (:meth:`.shadow.Shadow.take`, :meth:`.shadow.Shadow.prune`)."""
+        if self.shadow is None:
+            return
+        with contextlib.suppress(Exception):
+            self.shadow.prune()
+            with self._lock:
+                judging = bool(self._judging) or any(
+                    j.state == "judging" for j in self.jobs.values()
+                )
+                # asked even while judging, with nothing ready: the rows that waited are dropped
+                key = self.shadow.take((lambda _row: False) if judging else self._shadow_ready)
+            if key:
+                self._spawn(self.shadow.work, key)
+
+    def _shadow_give_way(self) -> None:
+        """A judgement or a grant found the validator's lane or a workspace busy: a shadow run
+        that is going is stopped and goes back to its queue."""
+        if self.shadow is not None:
+            with contextlib.suppress(Exception):
+                self.shadow.give_way()
 
     # -- the validator's fork and its guard run --------------------------------------------------
 
@@ -6616,6 +6704,14 @@ class Desk:
                 again = not e.wall and e.budget_s < larger
                 if again:
                     a.gate_budget_s = larger
+                self._event(
+                    "gate-timeout",
+                    job.job,
+                    limit=e.limit,
+                    budget_s=round(e.budget_s),
+                    timeouts=a.gate_timeouts,
+                    again=again,
+                )
             if again:
                 self._retry(job, a, f"{e}; run again within {larger:g} s", RETRY_FIRST_S)
                 return
@@ -6632,6 +6728,8 @@ class Desk:
             return
         except PlatformError as e:
             if self._ours(e):
+                if e.code in OURS_BUSY:
+                    self._shadow_give_way()
                 first = RETRY_BUSY_FIRST_S if e.code == "run_in_progress" else RETRY_FIRST_S
                 self._retry(job, a, str(e), first)
                 return

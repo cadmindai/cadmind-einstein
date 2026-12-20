@@ -385,6 +385,14 @@ def parser() -> argparse.ArgumentParser:
         " run once more with it",
     )
     ap.add_argument(
+        "--shadow-spot",
+        action="store_true",
+        help="after a calibration job's verdict, on projects of Watt language 0.32 or later: one"
+        " `watt test` spot check on the kept fork at the lowest priority, and a log of the"
+        " readings rules' refusals; measured only, never read by the gate or the score (off"
+        " unless given)",
+    )
+    ap.add_argument(
         "--cancel-cooloff-s",
         type=float,
         default=CANCEL_COOLOFF_S,
@@ -678,6 +686,7 @@ def main(argv: list[str] | None = None) -> int:
         second_opinion=second,
         gate_run_s=a.gate_run_s,
         gate_run_max_s=a.gate_run_max_s,
+        shadow_spot=a.shadow_spot,
         cancel_cooloff_s=a.cancel_cooloff_s,
         judge_max_retries=a.judge_max_retries,
         judge_give_up_s=a.judge_give_up_s,

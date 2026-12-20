@@ -4,7 +4,9 @@ Everything a restart must not lose lives here -- the jobs with their attempts, t
 admission, blocks, last poll, wait clock), the outcomes with their client signals (their points are
 recomputed from them at every start), the copy check's recent outputs, the rejection
 telemetry, the results not yet taken by the platform, the keys still to revoke, the last hour
-closed and the commitments still to send.
+closed and the commitments still to send. With ``--shadow-spot``, the shadow spot checks and the
+refusal log too (namespaces ``shadow_spot`` and ``shadow_refusals``, :mod:`.shadow`, which prunes
+them itself).
 
 Rows are JSON in one key-value table, namespaced (``job``, ``miner``, ``outcome``, ``copy``,
 ``meta``). A desk mutation and the ledger writes it causes share ONE transaction

@@ -18,6 +18,8 @@ record of the job in the order it was written. A record is ``{"kind", "at_ms", "
   with their Watt compute (the tools judge only; none on a validator);
 - ``vote-attempt``: conversations that made no vote (too few valid samples, a provider error): they
   cost money and say how the judge fails, so they are kept too;
+- ``shadow-spot``: a calibration job's shadow spot check as it ended (:mod:`.shadow`; only with the
+  daemon's ``--shadow-spot``);
 - ``job``: the validator's job row with every attempt (``event`` is ``ended`` when the platform took
   its result, ``dropped`` when the store let it go), with the versions it was judged under.
 

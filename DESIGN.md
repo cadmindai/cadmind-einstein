@@ -251,6 +251,36 @@ validator: freeze on submit, fork, read Watt's verdict (the gate), copy check, s
   recorded as a signal, not scored. A client may **cancel** a claimed job: it is frozen, its miner freed, nobody scored, nothing
   charged.
 
+### The shadow spot check (off by default)
+
+`--shadow-spot` turns on a measurement beside the gate, on calibration jobs only (the operator's `calibration` tag).
+Nothing of it is read by the gate, the score, the copy check or the router.
+
+- **When.** Only once a job's verdict is final and saved -- delivered, or a worked attempt that did not pass -- and
+  the validator kept the fork. One check per job and gate digest is queued; a digest is never queued twice.
+- **What runs** (`cadmind_einstein/shadow.py`), on the kept fork: `watt status` (the project's language and its
+  musts; a project below Watt language 0.32 ends here, `skipped`); Watt's trace, for the refusal log; then
+  `watt test` with `spot = 1` and `spot_budget` of 120 s a must, within 300 s and 3,600 s (left out when the musts
+  are not known: Watt scales it itself). A platform or a Watt that does not take the arguments ends the check
+  `skipped`. The run is waited for its allowance and 30 minutes more, then stopped (`failed`).
+- **Lowest priority.** One check at a time, started only while no job is being judged, after the platform took the
+  job's result and, for a delivery where this validator votes, once its vote is no longer pending (the platform
+  reads the fork for both). A judgement or a grant that finds the validator's lane or a workspace busy stops the
+  shadow run, which goes back to the queue. A check still waiting 24 hours after its verdict is `dropped`.
+- **What is kept.** Store namespace `shadow_spot`, one row per job and digest: the job, the gate digest, the verdict,
+  the project's language, the Watt release when the run answer names one, wall and metered compute time, Watt's
+  `guard_spot`, the ledger's graded limits (names, grades and margins), the refusals and exemptions of W0275, W0276,
+  W0848 and W0849 on this run, Watt's `narrowed` reading, and the end (`done`, `budget`, `failed`, `dropped`,
+  `skipped`). `test_edits` is recorded as skipped: it is not a command the platform runs. An ended row is also
+  appended to the job's archive file (`shadow-spot`).
+- **The refusal log.** Store namespace `shadow_refusals`, one row per job and refusal of the four codes: the code,
+  the must, the feature, limit or test it names, whether it was a stated exemption, how many of the builder's runs
+  raised it (Watt's trace in the fork), and where it was read (`trace`, `status`, `shadow`). Only judged jobs are
+  in it: a job handed back, cancelled or never accepted leaves no fork for the validator to read.
+- **Kept how long.** Rows and refusals are dropped after 90 days, and at once when the job's client deleted it. The
+  queue is in the store: a queued check is taken up after a restart, and a run that was going is waited for again
+  by its id, never started twice.
+
 ## 5. The score: per job, graded by the client
 
 A client job delivered by a builder that passes the validator's Watt gate scores:

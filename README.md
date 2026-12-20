@@ -226,7 +226,9 @@ cadmind-einstein --state-dir ~/.local/share/cadmind-einstein \
   stopped it at its own wall-clock limit, the attempt fails at once ("the validator's own report run did not finish
   within N s"); `--judge-max-retries` (20) and `--judge-give-up-s` (21600) bound the retries of a judgement
   that fails on the validator's side, after which the job ends "didn't finish", not charged; `--cancel-cooloff-s`
-  (45) is how long a miner whose job was cancelled gets no new job. `--mint-per-hour` and
+  (45) is how long a miner whose job was cancelled gets no new job. `--shadow-spot` (off unless given) measures,
+  beside the gate, a spot check and the readings rules' refusals on calibration jobs ([`DESIGN.md`](DESIGN.md)
+  section 4, "The shadow spot check"). `--mint-per-hour` and
   `--mint-per-coldkey-hour` are accepted and ignored (the validator makes no key), and `--mint-key-file` is the
   older name of `--keys-key-file`.
 - The HTTP face listens on `127.0.0.1:8793` by default. In production put a TLS reverse proxy in front

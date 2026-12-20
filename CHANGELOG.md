@@ -7,6 +7,26 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A shadow spot check after the gate** (`--shadow-spot`, off unless given). Once a calibration job's verdict is
+  final (delivered, or not finished) and its project is on Watt language 0.32 or later, the validator runs one
+  `watt test` with `spot = 1` and `spot_budget` of 120 s a must (300 s to 3,600 s) on the fork it kept, at the lowest
+  priority: one at a time, only while nothing is being judged, after the platform took the result and the vote is
+  no longer pending, and stopped when a judgement or a grant finds the lane or the workspace busy. A check still
+  waiting 24 hours after the verdict is dropped. One row per job and digest is kept (store namespace `shadow_spot`,
+  and the job's archive file): language, musts, wall and metered compute time, Watt's `guard_spot`, the ledger's
+  graded limits, the refusals and exemptions of W0275, W0276, W0848 and W0849, the `narrowed` reading and the end
+  (`done`, `budget`, `failed`, `dropped`, `skipped`). Nothing of it is read by the gate, the score, the copy check
+  or the router. Rows survive a restart; a digest is never checked twice.
+- **A log of the readings rules' refusals** (same flag): every refusal and stated exemption of W0275, W0276, W0848
+  and W0849 that Watt's trace in the fork records on a judged calibration job's runs, with the job, the must and
+  the feature, limit or test it names (store namespace `shadow_refusals`). A job that is never judged (handed
+  back, cancelled, never accepted) has no fork to read and is not in the log.
+- **A guard run that did not finish says so in the journal**: a `gate-timeout` job event (the limit, the budget,
+  the attempt's count so far) each time the validator stops its own guard run at its budget, or Watt stops it at
+  its wall clock or the job's compute budget. The attempt's `gate_timeouts` counts the same runs, as before.
+
 ## [0.6.63] - 2026-12-21
 
 ### Changed
