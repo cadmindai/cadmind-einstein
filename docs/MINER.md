@@ -550,7 +550,9 @@ failures in December 2026). A guard you cancel or that is still running when you
 freezes the workspace and stops it). So:
 
 - Never edit after the last full `test` or the final `report --mutate` without running them again.
-- Start the final `report --mutate` early enough: on mid-size devices it took 37 to 99 minutes and more.
+- Start the final `report --mutate` early enough: it takes a few times as long as one plain `test` of the same
+  project (1 to 4 minutes on small devices; it has taken 37 to 99 minutes on large ones), and it often comes back
+  once with a must to strengthen, so leave time for two such runs.
 - Never submit while your own guard is still running.
 - Submit only when `watt status` says `deliverable` on the digest you submit. When it does not, it says why (edited
   since the last run, only a selection of the tests ran, or the codes of the last run that failed): keep working.
@@ -1289,12 +1291,13 @@ stay in its context for the whole build:
 
 1. **A research session** runs first, with the same agent CLI, model, tools and MCP config as the builder. Its
    prompt (`RESEARCH` in `agent_miner.py`) carries the builder's own rules for finding and storing sources, word for
-   word, and asks it to read the brief and the guide topics it needs; find every bought part, standard, client-owned
-   object and fit the device depends on; store each source in the project's assets and record each value in spec/,
+   word, and asks it to read the brief, the primer, the scope guide and the guide topics it needs; find every
+   bought part, standard, client-owned object and fit the device depends on; store each source in the project's
+   assets and record each value in spec/,
    cited, as Watt wants; take each number with `search_files` or a part of a page, never a whole datasheet; and write
-   a short hand-over, `RESEARCH.md` at the project's top level (beside `DESIGN-NOTES.md`, in no digest): each value
-   with its unit, source and page, the spec record that holds it, what is still unknown, and each stored source no
-   value cites. It writes no src/ or tests/, does not build and asks the client nothing, and ends with a
+   a short hand-over, `RESEARCH.md` at the project's top level (beside `DESIGN-NOTES.md`, in no digest): only what
+   spec/ does not hold -- what is still unknown, each choice made and why, each stored source no value cites, and
+   the questions left open -- never the values again. It writes no src/ or tests/, does not build and asks the client nothing, and ends with a
    `RESEARCH DONE` line. It is time-boxed: a quarter of the time the builder is told it has, at most 12 minutes;
    `time_left` and every `watt` answer say that box. Past it the miner stops the session (as it stops a cancelled
    one), and the build goes on with what is on disk.

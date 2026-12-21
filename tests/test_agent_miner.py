@@ -1603,11 +1603,22 @@ class TestResearchSplit(unittest.TestCase):
             "Then write RESEARCH.md at the workspace's top level",
             "what is still unknown",
             "RESEARCH DONE",
+            # the scope guide binds the one who chooses the product and the bought parts
+            "Read `watt_guide` (brief, then primer, then scope)",
+            "The scope guide binds what you choose as it binds the builder",
+            # the hand-over holds what spec/ does not, never the values again
+            "holding only what spec/ does not: never restate a value",
+            "each choice you made (which product, which bought part, which variant) and why",
+            "each stored source no value cites, and why",
+            "the questions left open for the builder",
         ):
             self.assertIn(words, said)
+        self.assertNotIn("one line per value", said)
         built = " ".join(agent_miner.RESEARCHED.split())
         for words in (
             "Research is done",
+            "the choices the researcher made and why",
+            "the values are in spec/",
             "Read RESEARCH.md and spec/ first",
             "fetch only what is missing",
             "Build early: run `watt` build as soon as the first parts exist, errors or not",
@@ -1617,6 +1628,30 @@ class TestResearchSplit(unittest.TestCase):
         self.assertTrue(PROMPT.startswith("You are a CADmind einstein miner. Build this"))
         self.assertIn(agent_miner.SOURCING, PROMPT)
         self.assertIn(agent_miner.FETCHING, PROMPT)
+        self.assertNotIn("lists each value", built)
+
+    def test_one_distributor_s_no_match_is_not_cannot_be_bought(self) -> None:
+        fetching = " ".join(agent_miner.FETCHING.split())
+        self.assertIn("a shop's listing is the source where the maker has none", fetching)
+        self.assertIn(
+            'A part lookup\'s "no match" is one distributor\'s answer, never "cannot be bought": '
+            "search the web for the part, fetch its product page or datasheet and cite it",
+            fetching,
+        )
+        self.assertNotIn("over retailer listings", fetching)
+
+    def test_the_final_report_s_time_is_a_few_plain_tests_and_often_two_runs(self) -> None:
+        said = " ".join(PROMPT.split())
+        self.assertIn(
+            "It takes a few times as long as one plain `test` of the same project (1 to 4 minutes "
+            "on small devices; it has taken 37 to 99 minutes on large ones), and it often comes "
+            "back once with a must to strengthen: start it with `time_left` for two such runs.",
+            said,
+        )
+        self.assertNotIn("on mid-size devices", said)
+        doc = " ".join((Path(__file__).parent.parent / "docs" / "MINER.md").read_text().split())
+        self.assertIn("it has taken 37 to 99 minutes on large ones", doc)
+        self.assertNotIn("on mid-size devices it took", doc)
 
     # -- the flow ------------------------------------------------------------------------------
 

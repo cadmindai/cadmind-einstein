@@ -7,6 +7,21 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **The reference miner's prompts** (`agent_miner.py`):
+  - The final `report --mutate` is no longer said to take "37 to 99 minutes and more on mid-size devices". It takes
+    a few times as long as one plain `test` of the same project (1 to 4 minutes on small devices; 37 to 99 minutes
+    has happened on large ones) and often comes back once with a must to strengthen: the builder is told to start
+    it with `time_left` for two such runs.
+  - The researcher reads Watt's scope guide too (`watt_guide`: brief, then primer, then scope), as the builder
+    does: it chooses the product and the bought parts, so the scope's rules bind it.
+  - `RESEARCH.md` holds only what spec/ does not: what is still unknown, each choice made and why, each stored
+    source no value cites, and the questions left open. It no longer restates each value, which the spec records
+    already hold with their sources.
+  - Sourcing: a shop's listing is the source where the maker has none, and a part lookup's "no match" is one
+    distributor's answer, never "cannot be bought": search the web, fetch the product page or datasheet, cite it.
+
 ## [0.6.62] - 2026-12-18
 
 ### Added

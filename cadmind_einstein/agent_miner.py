@@ -294,7 +294,9 @@ each with the `from` to paste; what it does not list is the maker's drawing.
 """Where the numbers a fit hangs on come from (the builder's rules, and the researcher's)."""
 
 FETCHING = """Prefer the maker's own product page, \
-datasheet or manual over retailer listings. Fetch maker pages and datasheets with \
+datasheet or manual; a shop's listing is the source where the maker has none. A part lookup's \
+"no match" is one distributor's answer, never "cannot be bought": search the web for the part, \
+fetch its product page or datasheet and cite it. Fetch maker pages and datasheets with \
 `fetch_to_workspace` when you have it (it downloads from this builder's own connection, which many \
 sites that block the hosted `fetch` answer; its source records add fetched_by = "builder"); the \
 hosted `fetch` remains available. A site that blocks both: move on. """
@@ -376,8 +378,10 @@ tool does not take `preview`, skip this.
 5. Last, when nothing is left to change (prices, notes, tests and the review's fixes all done: \
 any edit after it needs the whole guard again, many minutes), after a passing scoped guard \
 (mutate with several `only`, one run) covering every must requirement: ONE `report` with mutate \
-(the full guard and the delivery's files in one run; `watt_wait` on it). It took 37 to 99 \
-minutes and more on mid-size devices: start it with at least that much `time_left`. Never edit \
+(the full guard and the delivery's files in one run; `watt_wait` on it). It takes a few times \
+as long as one plain `test` of the same project (1 to 4 minutes on small devices; it has taken 37 \
+to 99 minutes on large ones), and it often comes back once with a must to strengthen: start it \
+with `time_left` for two such runs. Never edit \
 after the last full `test` or that report without running them again (an edit leaves the \
 version you hand over with no record), never end while your own guard runs, and end only when \
 `watt status` says deliverable on the digest you hand over; if it does not, keep working. \
@@ -502,9 +506,11 @@ session that never sees what you read: it reads only what you write into the Wat
 `fetch_to_workspace` tool and web search, and about {minutes} minutes, until {deadline_utc} UTC: \
 check it with `time_left` (never guess it).
 
-Read `watt_guide` (brief, then primer), every file in brief/ (look at each client photo, \
-brief/photo-*, with `view_image`), and the guide topics that say how what you find is recorded \
-(`bought` for a bought part, `photos` for a product's geometry). Find every bought part, standard, \
+Read `watt_guide` (brief, then primer, then scope), every file in brief/ (look at each client \
+photo, brief/photo-*, with `view_image`), and the guide topics that say how what you find is \
+recorded (`bought` for a bought part, `photos` for a product's geometry). The scope guide binds \
+what you choose as it binds the builder: which product, which bought part, and what may be left \
+out. Find every bought part, standard, \
 client-owned object and fit the device depends on, and the numbers the design hangs on. """
     + SOURCING
     + """Every critical number is sourced (fetched into the project's assets/), never invented. """
@@ -524,10 +530,12 @@ builder's.
 
 Then write """
     + HANDOFF_FILE
-    + """ at the workspace's top level, short: one line per value (its name, the number \
-with its unit, the source id and page or section, the spec record that holds it); then what is \
-still unknown (what was looked for, where, and the range a design must cover); then each stored \
-source no value cites, and why. Before you end, call `research_sources` when you have it and check \
+    + """ at the workspace's top level, short, holding only what spec/ does not: never \
+restate a value (the values are in the spec records, each with its source). List what is still \
+unknown (what was looked for, where, and the range a design must cover); each choice you made \
+(which product, which bought part, which variant) and why; each stored source no value cites, and \
+why; and the questions left open for the builder. Before you end, call `research_sources` when \
+you have it and check \
 that """
     + HANDOFF_FILE
     + """ accounts for every stored source. When spec/ already holds the project's sources \
@@ -551,8 +559,8 @@ RESEARCHED = (
 Research is done: a researcher before you read the brief, fetched the sources into assets/ and \
 recorded their values in spec/; """
     + HANDOFF_FILE
-    + """ (top level) lists each value with its source and page, and what is still \
-unknown. Read """
+    + """ (top level) says what is still unknown, the choices the researcher made and \
+why, the sources no value cites and what is left open; the values are in spec/. Read """
     + HANDOFF_FILE
     + """ and spec/ first, not the stored sources again: fetch only what is missing, and \
 take a number from a stored page with `search_files` or a part of it (`read_file` with `offset` \
