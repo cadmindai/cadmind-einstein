@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.64] - 2026-12-21
+
 ### Added
 
 - **A shadow spot check after the gate** (`--shadow-spot`, off unless given). Once a calibration job's verdict is
