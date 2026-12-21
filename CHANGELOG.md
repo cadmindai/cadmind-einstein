@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.63] - 2026-12-21
+
 ### Changed
 
 - **The reference miner's prompts** (`agent_miner.py`):
