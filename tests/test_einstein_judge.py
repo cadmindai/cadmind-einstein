@@ -293,7 +293,7 @@ class TestVersionsAndDigests(unittest.TestCase):
             (base.version, tools.version), ("cadmind-judge/1.2b", "cadmind-judge/1.2b-tools")
         )
         self.assertNotEqual(base.digest(), tools.digest())
-        self.assertEqual(jm.Judge("1.3f").digest(), jm.Judge().digest())  # the default
+        self.assertEqual(jm.Judge("1.3g").digest(), jm.Judge().digest())  # the default
         # the tool budget is part of the tools judge (it is in the prompt), not of 1.2b
         self.assertNotEqual(tools.digest(), jm.Judge("1.2b-tools", tool_budget=8).digest())
         self.assertEqual(base.digest(), jm.Judge("1.2b", tool_budget=8).digest())
@@ -307,7 +307,7 @@ class TestVersionsAndDigests(unittest.TestCase):
             self.assertNotEqual(before, jm.Judge().digest())
         finally:
             jm.V_MAP[1] = old
-        self.assertEqual(jm.Judge("1.3f").digest(), jm.Judge().digest())  # the default
+        self.assertEqual(jm.Judge("1.3g").digest(), jm.Judge().digest())  # the default
         with self.assertRaises(ValueError):
             jm.Judge("1.1")
 
@@ -334,6 +334,8 @@ RELEASED_DIGESTS = {
     "1.3e": "sha256:470b2db2f4b34b7025810916b8dd8392c606ff2ff90cb9eb03032536dd5ca324",
     "1.3f": "sha256:19be83bb74726a6fd34d6631fd90a69185d000b7ced0eb6285c01d1ff215d53a",
     "1.3f-tools": "sha256:cc533f8bfec4cd36b7eae26596caa886fa9347841a60ac59430e1880da3ed1d2",
+    "1.3g": "sha256:8bb6e5bbe3754a75207891ae40830a84f9436dc2e3c31027f9abd2751431b1e4",
+    "1.3g-tools": "sha256:33ee812a09f0e9fdbac1fd62957e7cb95f4e5d69fb3252410ef323f41a184b21",
 }
 """The validators' released judges: adding a version must not move these."""
 
@@ -486,7 +488,7 @@ class TestJudge13(unittest.TestCase):
                 "1.3g-tools",
             ),
         )
-        self.assertEqual(jm.VALIDATOR_VERSION, "1.3f")
+        self.assertEqual(jm.VALIDATOR_VERSION, "1.3g")
 
     def test_its_own_prompt_file_and_digest(self) -> None:
         new, tools = jm.Judge("1.3"), jm.Judge("1.3-tools")
@@ -1024,7 +1026,7 @@ class TestJudge13f(unittest.TestCase):
         self.assertIn("1.3e's prompt", new)
         self.assertNotEqual(jm.judge_digest("1.3f"), jm.judge_digest("1.3e"))
         self.assertEqual(jm.judge_digest("1.3e"), RELEASED_DIGESTS["1.3e"])
-        self.assertEqual(jm.for_validator(jm.VALIDATOR_VERSION).name, "1.3f")
+        self.assertEqual(jm.for_validator("1.3f").name, "1.3f")
         self.assertEqual(jm.for_validator("1.3e").name, "1.3e")  # still selectable
 
 
@@ -1086,7 +1088,9 @@ class TestJudge13g(unittest.TestCase):
         self.assertEqual(jm.judge_digest("1.3f"), RELEASED_DIGESTS["1.3f"])
         self.assertEqual(jm.judge_digest("1.3f-tools"), RELEASED_DIGESTS["1.3f-tools"])
         self.assertNotEqual(jm.judge_digest("1.3g"), jm.judge_digest("1.3f"))
-        self.assertEqual(jm.VALIDATOR_VERSION, "1.3f")  # selectable, not the default
+        self.assertEqual(jm.VALIDATOR_VERSION, "1.3g")  # the default from einstein 0.6.67
+        self.assertEqual(jm.judge_digest("1.3g"), RELEASED_DIGESTS["1.3g"])
+        self.assertEqual(jm.judge_digest("1.3g-tools"), RELEASED_DIGESTS["1.3g-tools"])
         self.assertEqual(jm.for_validator("1.3g").name, "1.3g")
         check_judge("1.3g")
         with self.assertRaises(jm.ValidatorJudgeError):

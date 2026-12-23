@@ -7,6 +7,15 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.67] - 2026-12-23
+
+### Changed
+
+- **The validators' judge is `cadmind-judge/1.3g`** (`--judge` default and `judge.VALIDATOR_VERSION`). Re-judged
+  against 1.3f on 22 recent deliveries on Watt language 0.33, it scored them alike (mean 2.09 against 2.14; 14 the
+  same, 3 up, 4 down, within a single sample's noise) and ruled lines on the plan's budgets and unknowns. `--judge
+  1.3f` is still accepted, to roll back to.
+
 ### Added
 
 - **Judge `cadmind-judge/1.3g`: the designer's plan in turn 2.** 1.3g is 1.3f's prompt plus the plan Watt's report
@@ -15,7 +24,7 @@ All notable changes to this project are listed here. The format follows
   Watt closed), scrubbed and capped like the rest of the fact sheet, and one more line verdict, `declined`: the plan
   declined that failure for a reason the judge accepts. A `declined` line that is not `main` neither fails nor caps; a
   `main` line ruled `declined` caps the sample at 1 exactly as `fails`, applied mechanically (`capped_by:
-  main_declined`). The judge may credit a fit line whose uncertainty the plan really handles, and may rule a run-time,
+  main_declined`), and it reaches the client as a failing main line does. The judge may credit a fit line whose uncertainty the plan really handles, and may rule a run-time,
   load, capacity, power, mass or volume line on a budget's numbers while still judging its `need`. Turn 1 is
   unchanged. Its own prompt, `judge_prompt_1.3g.md`; `--judge 1.3g` is accepted, and 1.3f stays the default. 1.3f and
   every older judge see exactly the fact sheet they saw, never accept `declined`, and keep their digests (1.3f's is now

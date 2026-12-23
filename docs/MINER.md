@@ -513,7 +513,7 @@ what follows is what a miner must do.
   model or a standard and it is read as written. The `photos` topic of `watt_guide` says where to look and how to read each. "Fetch only what the
   first sketch needs" does not apply to that geometry, and the client is not asked to measure it. When no source
   gives a size the fit hangs on, design to a bounded estimate only if the need is met across its whole range, else
-  it is a missed need, as above; never default to the loose option. The judge (1.3f) sees whether each of the
+  it is a missed need, as above; never default to the loose option. The judge (1.3f and later) sees whether each of the
   product's sizes and places was measured, cited or guessed, and a precise fit resting on guesses is not met. Never
   reject for missing data alone, and never guess silently. Each question says what each option costs in
   plain numbers, and a limit that defines the client's stated priority is theirs to set (or the strictest reasonable
@@ -681,7 +681,7 @@ decided them (`parts`: the `event`, and `{"signal": "none" | "download" | "stars
 ### The validators' vote (shown, never scored)
 
 A vision model judges every delivered device against its brief with CADmind's published device judge,
-`cadmind-judge/1.3f` ([its prompt](../cadmind_einstein/judge_prompt_1.3f.md)), from the same images, fact sheet and
+`cadmind-judge/1.3g` ([its prompt](../cadmind_einstein/judge_prompt_1.3g.md)), from the same images, fact sheet and
 client's words every validator sees ([`VALIDATOR.md`](VALIDATOR.md)). The client's words are all of them: the brief,
 the answers and, on a change round, every change request; the pictures are of the version under review only. Our
 validator's judge also sees the client's photos, in step 1 below; a third party's never does. Its vote is signed, published in the hourly
@@ -708,7 +708,7 @@ weight or your jobs.** Read it as feedback. How one sample of the judge scores y
 6. **Firmware and software are out of scope.** The device is judged as hardware: its parts, their wiring and
    contacts. A part that needs a program, or a program that is not written or not included, never counts against
    the device or for it. Do not write, ship or test firmware, and never record it as something the device misses.
-7. **Your plan, with judge 1.3g** (selectable now; not yet the validators' default). The judge's turn 2 also reads
+7. **Your plan** (judge 1.3g, the validators' from einstein 0.6.67). The judge's turn 2 also reads
    the plan you wrote before building (Watt language 0.33 and later): each line with the feature that answers it or
    the reason you declined it, your unknowns with how the design handles each, and your budgets, which Watt closed.
    A line the judge would have written too may be ruled `declined` when your plan declined it for a reason it

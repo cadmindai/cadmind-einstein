@@ -40,7 +40,7 @@ judged calls :func:`judge`, so one prompt, one version and one digest control th
                     is never ``ok`` on the fact sheet's word while the values it depends on are
                     guessed (the fact sheet's ``fit``: each size and place measured, cited, the
                     client's or guessed; its own prompt, ``judge_prompt_1.3f.md``). The
-                    validators' judge and the self-review's default.
+                    validators' judge until 1.3g; still accepted.
 ``1.3f-tools``      the same with the instruments.
 ``1.3g``            1.3f plus the builder's plan in turn 2 (the fact sheet's ``plan``: each way the
                     device could be useless with the feature that answers it or the reason it was
@@ -48,7 +48,8 @@ judged calls :func:`judge`, so one prompt, one version and one digest control th
                     budgets Watt closed) and one more line verdict, ``declined``: the plan declined
                     that failure for a reason the judge accepts. A ``declined`` line caps nothing,
                     but a ``declined`` ``main`` line caps the sample at 1 exactly as ``fails``
-                    (its own prompt, ``judge_prompt_1.3g.md``). Selectable; not the default.
+                    (its own prompt, ``judge_prompt_1.3g.md``). The validators' judge (from einstein
+                    0.6.67) and the self-review's default.
 ``1.3g-tools``      the same with the instruments.
 ==================  ==========================================================================
 
@@ -132,7 +133,7 @@ PROMPT_FILE = PROMPT_DIR / "judge_prompt.md"
 """1.2b's prompt (and 1.2b-tools'); a later version names its own file (:attr:`Version.prompt`)"""
 
 MODES = ("rate", "nudge", "check", "final")
-VALIDATOR_VERSION = "1.3f"
+VALIDATOR_VERSION = "1.3g"
 """the one version a validator runs"""
 TOOL_BUDGET = 12
 NUDGE_KEEP = 2

@@ -3,11 +3,11 @@
 Einstein's weights are set by one validator (the einstein validator, which routes client jobs and runs the Watt
 gate). Other validators take part by **staking** and by **voting on the quality of delivered devices**: a vote is
 your vision model's evaluation of one delivered device against its brief, by CADmind's published device judge
-(`cadmind-judge/1.3f`). Votes score nobody: a miner's points come from its clients alone ([Scoring and
+(`cadmind-judge/1.3g`). Votes score nobody: a miner's points come from its clients alone ([Scoring and
 routing](#scoring-and-routing)), and Watt's checks alone decide what is delivered. This page is the
 public protocol: the review bundle, the judge and its prompt, the vote, how votes are averaged, what they cost and
 how a validator's reliability is measured. The code is [`cadmind_einstein/judge.py`](../cadmind_einstein/judge.py)
-(the prompt: [`judge_prompt_1.3f.md`](../cadmind_einstein/judge_prompt_1.3f.md)) and
+(the prompt: [`judge_prompt_1.3g.md`](../cadmind_einstein/judge_prompt_1.3g.md)) and
 [`cadmind_einstein/review.py`](../cadmind_einstein/review.py); the design is
 [`../DESIGN.md`](../DESIGN.md) section 13.
 
@@ -189,7 +189,7 @@ party's bundle never carries these keys.
 `cadmind_einstein.review.read_bundle` checks a bundle before anything is sent to a model: every image against
 `images.sha256`, the image-set digest, and the fact sheet and client's words against the manifest.
 
-## The judge (`cadmind-judge/1.3f`)
+## The judge (`cadmind-judge/1.3g`)
 
 One sample is **one conversation of two turns** with the model:
 
@@ -297,10 +297,9 @@ is not in the digest, so votes of any sample count name the same one; a vote's p
 **A change to the judge needs the subnet owner's approval** and is released as a new digest (and, for a real change, a
 new version).
 
-`cadmind-judge/1.3f-tools` (the same prompt with read-only Watt instruments on the delivered model, one sample) is for
-CADmind's own pipeline; **a validator never runs a `-tools` judge**: `--judge 1.3f-tools` is refused at start.
-Judge `1.3g` (1.3f plus the designer's plan and the `declined` verdict) is accepted ahead of becoming the default.
-Judge `1.3e` (1.3f without the fit rule), `1.3d` (1.3e without the roles rule), `1.3c` (1.3d without the firmware rule) and `1.3b` (1.3c without the parts) are still accepted, to roll back to; so are `1.3` and `1.2b`, each with its own prompt and digest, and neither has Watt's refusal cap or
+`cadmind-judge/1.3g-tools` (the same prompt with read-only Watt instruments on the delivered model, one sample) is for
+CADmind's own pipeline; **a validator never runs a `-tools` judge**: `--judge 1.3g-tools` is refused at start.
+Judge `1.3f` (1.3g without the designer's plan and the `declined` verdict), judge `1.3e` (1.3f without the fit rule), `1.3d` (1.3e without the roles rule), `1.3c` (1.3d without the firmware rule) and `1.3b` (1.3c without the parts) are still accepted, to roll back to; so are `1.3` and `1.2b`, each with its own prompt and digest, and neither has Watt's refusal cap or
 reads `assembly`.
 
 ### The reply
@@ -410,13 +409,13 @@ cadmind-review BUNDLE.zip --model openai:<model> --key-file ~/.config/cadmind-ei
 # or anthropic:<model> with an Anthropic key
 ```
 
-It checks the bundle, runs `cadmind-judge/1.3f` (`rate`, three samples; `--effort`, default `high`, is the model's
+It checks the bundle, runs `cadmind-judge/1.3g` (`rate`, three samples; `--effort`, default `high`, is the model's
 reasoning effort) with your model and prints the vote (unsigned). Any model may vote: the minimum capability is enforced by calibration, not by a list. It must take 17 to
 21 images of 1024 px in a two-turn conversation, return strict JSON and hold a 64k context. The model a vote names
 is what the validator says it used: it is observed, not verified.
 
 On the einstein validator the same code runs from the daemon: `--votes shadow|off` (`shadow` is the default;
-`counted` and `live` are accepted as its names), `--judge 1.3f` (the default; `1.3g`, `1.3e`, `1.3d`, `1.3c`, `1.3b`, `1.3` and `1.2b` are still accepted, the `-tools` judges are
+`counted` and `live` are accepted as its names), `--judge 1.3g` (the default; `1.3f`, `1.3e`, `1.3d`, `1.3c`, `1.3b`, `1.3` and `1.2b` are still accepted, the `-tools` judges are
 refused), `--judge-backend openrouter|claude-cli`, `--review-model`, `--review-key-file`, `--review-base-url`,
 `--review-samples` (1), `--review-effort` (`high`) and a daily spend cap, `--review-daily-usd`, with
 `--review-usd-per-mtok-in/out/cached` (the provider's prices); past the cap no call is made that day and an ALERT is
@@ -435,7 +434,7 @@ and set no output-token limit; each waits up to 600 s and is retried twice by th
 `--review-daily-usd` to your delivery volume.
 
 ```bash
---votes shadow --judge 1.3f --judge-backend openrouter \
+--votes shadow --judge 1.3g --judge-backend openrouter \
 --review-model openai:anthropic/claude-opus-5.5 --review-key-file ~/.config/cadmind-einstein/review.key \
 --review-effort high --review-samples 1 --review-daily-usd 40
 ```
