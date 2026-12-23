@@ -209,6 +209,7 @@ One sample is **one conversation of two turns** with the model:
   with a `blocking.code` caps the sample at 1. A null `blocking.code` is a change of Watt's guard rules, not of the
   device, and a null `deliverable` means Watt could not be asked: neither caps anything.
 - **The main job**: a `main` line ruled `fails` caps the sample at 1; a `cannot_tell` on a `main` line caps it at 2.
+  With judge 1.3g, a `main` line ruled `declined` caps it at 1 too (`capped_by: main_declined`).
 
 The prompt also asks the model to cap at 2 for another line that `fails`, unless its fix is small; that one is not
 applied mechanically.
@@ -247,14 +248,31 @@ fact sheet's word while the values it depends on are guessed: the judge rules it
 provenance, `fails` when the pictures show a misfit or the assumption rules make the guess avoidable, else
 `cannot_tell`. 1.3f is 1.3e's prompt plus that one rule.
 
+**The designer's plan** (1.3g, selectable with `--judge 1.3g`; not yet the default). From Watt language 0.33 the
+designer writes a plan before building, and Watt's report carries it. Judge 1.3g shows it in turn 2 as the fact
+sheet's `plan`, scrubbed and capped like the rest: each way the device could be useless with the `feature` (and the
+`must` tests) that answers it, or the reason it was `declined`, or `unanswered`; the `unknowns` of the client's world
+with how each is `handled`; and the `budgets` with their `need`, `have` and `margin`, each of which Watt computed and
+closed (`have` at least `need` times `margin`) before it would deliver. Turn 1 stays blind and unchanged. 1.3g adds
+one line verdict, `declined`: the plan declined that same failure for a reason the judge accepts (out of the device's
+scope, physically impossible, or in conflict with something else the client asked). A `declined` line that is not
+`main` neither fails nor caps; a `main` line ruled `declined` counts exactly as `fails` and caps the sample at 1,
+mechanically, so declining never dodges the device's main job. The judge may credit a fit or size line whose
+uncertainty the plan handles (adjusts over a range, checked at both ends of a sourced range, a test piece delivered)
+when the pictures and facts show the handling is there, and may rule a run-time, load, capacity, power, mass or volume
+line on a budget's numbers while still judging whether its `need` is a realistic reading of the client's use. Older
+judges never see the plan and never accept `declined`.
+
 **A failing main line reaches the client.** When a vote's deciding sample rules a `main` line `fails`, the validator
 sends it to the platform (`POST /api/engine/einstein/jobs/{job}/finding`, its queue key: `{finding: {id, line, quote,
 nudge, value, judge_version}}`), which shows it to the client as a notice; it refuses and gates nothing.
 
 **The vote's score reaches the platform.** Each vote of its own the validator records, it also sends to the platform
-(`POST /api/engine/einstein/jobs/{job}/vote`, its queue key: `{vote: {score, value, count, judge_version}}` -- the 0-3
-score the vote's value came from, that value, and how many votes stand on the job), the votes it held before it sent
-them included. The platform shows the scores averaged per gallery category; it refuses and gates nothing with them,
+(`POST /api/engine/einstein/jobs/{job}/vote`, its queue key: `{vote: {score, value, count, judge_version, lines}}` --
+the 0-3 score the vote's value came from, that value, how many votes stand on the job, and `lines`: the useless_if
+lines of the sample the score came from, main lines first, at most 8, each `{id, line, main, quote, verdict}` with its
+text capped at 300 characters, whatever the score and the judge version), the votes it held before it sent them
+included. The platform shows the scores averaged per gallery category; it refuses and gates nothing with them,
 and the vote still has no role in scores, weights or routing. A vote the platform could not take is sent again on
 later passes; one it refuses (a 4xx other than 429) is not.
 
@@ -281,6 +299,7 @@ new version).
 
 `cadmind-judge/1.3f-tools` (the same prompt with read-only Watt instruments on the delivered model, one sample) is for
 CADmind's own pipeline; **a validator never runs a `-tools` judge**: `--judge 1.3f-tools` is refused at start.
+Judge `1.3g` (1.3f plus the designer's plan and the `declined` verdict) is accepted ahead of becoming the default.
 Judge `1.3e` (1.3f without the fit rule), `1.3d` (1.3e without the roles rule), `1.3c` (1.3d without the firmware rule) and `1.3b` (1.3c without the parts) are still accepted, to roll back to; so are `1.3` and `1.2b`, each with its own prompt and digest, and neither has Watt's refusal cap or
 reads `assembly`.
 
@@ -339,7 +358,8 @@ cadmind-einstein-vote/2
 ```
 
 (`Vote.payload`, `verify_vote`). The hourly report publishes every vote in its **public form** -- each sample's
-score, whether it was capped, its counts of `ok`/`fails`/`cannot_tell` rulings and of valid nudges filed, the
+score, whether it was capped, its counts of `ok`/`fails`/`cannot_tell` rulings (and of `declined` ones, when a 1.3g
+sample has any) and of valid nudges filed, the
 number of kept nudges, the samples' hash and the signature, never the words, which are the client's project -- and
 `cadmind-recompute` checks each signature and that each value is `V_MAP` of the lower median of the published
 scores. Votes of protocol `/1` (rubric 3, before einstein 0.5.0) still in the window are checked as before: the
@@ -396,7 +416,7 @@ reasoning effort) with your model and prints the vote (unsigned). Any model may 
 is what the validator says it used: it is observed, not verified.
 
 On the einstein validator the same code runs from the daemon: `--votes shadow|off` (`shadow` is the default;
-`counted` and `live` are accepted as its names), `--judge 1.3f` (the default; `1.3e`, `1.3d`, `1.3c`, `1.3b`, `1.3` and `1.2b` are still accepted, the `-tools` judges are
+`counted` and `live` are accepted as its names), `--judge 1.3f` (the default; `1.3g`, `1.3e`, `1.3d`, `1.3c`, `1.3b`, `1.3` and `1.2b` are still accepted, the `-tools` judges are
 refused), `--judge-backend openrouter|claude-cli`, `--review-model`, `--review-key-file`, `--review-base-url`,
 `--review-samples` (1), `--review-effort` (`high`) and a daily spend cap, `--review-daily-usd`, with
 `--review-usd-per-mtok-in/out/cached` (the provider's prices); past the cap no call is made that day and an ALERT is

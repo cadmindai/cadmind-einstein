@@ -542,9 +542,10 @@ class OperatorClient:
 
     def vote(self, job: str, vote: Mapping[str, Any]) -> dict[str, Any]:
         """Our vote on a delivered job (:func:`.votes.vote_out`): ``{score, value, count,
-        judge_version}`` -- the 0-3 score the vote's value came from, that value, and how many
-        votes stand on the job. The platform shows the scores averaged per gallery category; it
-        gates and scores nothing with them. Sent again, it replaces the one before. 400 for a
+        judge_version, lines}`` -- the 0-3 score the vote's value came from, that value, how many
+        votes stand on the job and the deciding sample's lines with their verdicts (a record).
+        The platform shows the scores averaged per gallery category; it gates and scores nothing
+        with them. Sent again, it replaces the one before. 400 for a
         malformed vote, 404 for a job the platform does not hold as a delivered version."""
         out = self._call(
             "POST",

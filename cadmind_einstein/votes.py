@@ -42,8 +42,10 @@ A finding the platform could not take is sent again on later passes
 (:meth:`Reviewer.send_findings`).
 
 **The vote's score reaches the platform** (:func:`vote_out`, :meth:`.platform.Platform.vote`). Each
-of our own votes is also sent to the platform as ``{score, value, count, judge_version}``, the
-votes recorded before this was sent included (:meth:`Reviewer.send_votes`). The platform shows the
+of our own votes is also sent to the platform as ``{score, value, count, judge_version, lines}``,
+the votes recorded before this was sent included (:meth:`Reviewer.send_votes`). ``lines`` is the
+record of every useless_if line of the sample the score came from, with its verdict, whatever the
+verdict and the judge version. The platform shows the
 scores averaged per gallery category and gates nothing with them: this gives the vote no role in
 scores, weights or routing.
 
@@ -92,6 +94,8 @@ from .scoring import HOUR_MS, WINDOW_H
 
 FINDING_CHARS = 300
 """a finding's line, quote and nudge, each at most this long"""
+VOTE_LINES_MAX = 8
+"""the lines a vote sent to the platform carries, at most (the main ones first)"""
 FINDING_TRIES = 8
 VOTE_OUT_TRIES = 8
 """how many times a vote is offered to the platform (:meth:`Reviewer.send_votes`)"""
@@ -803,8 +807,11 @@ def vote_out(vote: Mapping[str, Any], count: int = 1) -> dict[str, Any] | None:
     value, count, judge_version}`` -- ``score`` the lower median of its samples' 0-3 scores (the
     one its value came from; a vote that kept its value alone gives the score :data:`V_MAP` maps
     to that value), ``value`` the vote's, ``count`` how many votes stand on the job (at least 1),
-    ``judge_version`` when the vote names one. None for an abstaining vote, one with no value, or
-    one whose value is no score's (a v1 vote)."""
+    ``judge_version`` when the vote names one, and ``lines``: every useless_if line of the sample
+    the score came from (:func:`deciding_sample`), main lines first, at most
+    :data:`VOTE_LINES_MAX`, each ``{id, line, main, quote, verdict}`` with its text capped at
+    :data:`FINDING_CHARS` -- a record, not a score; absent when no sample holds lines. None for an
+    abstaining vote, one with no value, or one whose value is no score's (a v1 vote)."""
     value = vote.get("value")
     if vote.get("abstain") or isinstance(value, bool) or not isinstance(value, int | float):
         return None
@@ -827,7 +834,31 @@ def vote_out(vote: Mapping[str, Any], count: int = 1) -> dict[str, Any] | None:
     version = str(vote.get("judge_version") or "")
     if version:
         out["judge_version"] = version
+    lines = vote_lines(vote)
+    if lines:
+        out["lines"] = lines
     return out
+
+
+def vote_lines(vote: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The lines a vote sent to the platform carries (:func:`vote_out`): its deciding sample's
+    useless_if lines with their verdicts, main first (in order otherwise), at most
+    :data:`VOTE_LINES_MAX`, each ``{id, line, main, quote, verdict}``, strings capped at
+    :data:`FINDING_CHARS`. [] when no sample decided."""
+    sample = deciding_sample(vote)
+    if sample is None:
+        return []
+    lines = sorted(_lines(sample), key=lambda u: not u["main"])
+    return [
+        {
+            "id": u["id"][:FINDING_CHARS],
+            "line": u["line"][:FINDING_CHARS],
+            "main": u["main"],
+            "quote": u["quote"][:FINDING_CHARS],
+            "verdict": u["verdict"][:FINDING_CHARS],
+        }
+        for u in lines[:VOTE_LINES_MAX]
+    ]
 
 
 def _lines(sample: Mapping[str, Any]) -> list[dict[str, Any]]:

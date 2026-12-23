@@ -7,6 +7,23 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Judge `cadmind-judge/1.3g`: the designer's plan in turn 2.** 1.3g is 1.3f's prompt plus the plan Watt's report
+  carries from language 0.33: the fact sheet's `plan` (each way the device could be useless with the feature that
+  answers it or the reason it was declined, the unknowns of the client's world with how each is handled, the budgets
+  Watt closed), scrubbed and capped like the rest of the fact sheet, and one more line verdict, `declined`: the plan
+  declined that failure for a reason the judge accepts. A `declined` line that is not `main` neither fails nor caps; a
+  `main` line ruled `declined` caps the sample at 1 exactly as `fails`, applied mechanically (`capped_by:
+  main_declined`). The judge may credit a fit line whose uncertainty the plan really handles, and may rule a run-time,
+  load, capacity, power, mass or volume line on a budget's numbers while still judging its `need`. Turn 1 is
+  unchanged. Its own prompt, `judge_prompt_1.3g.md`; `--judge 1.3g` is accepted, and 1.3f stays the default. 1.3f and
+  every older judge see exactly the fact sheet they saw, never accept `declined`, and keep their digests (1.3f's is now
+  pinned in the tests). The miner's self-review fact sheet carries the plan too, shown only to 1.3g.
+- **A vote sent to the platform carries its lines.** `{vote: {..., lines}}`: the useless_if lines of the sample the
+  vote's score came from, main lines first, at most 8, each `{id, line, main, quote, verdict}` with its text capped at
+  300 characters, for every vote whatever its score and judge version. A record only: nothing scores on it.
+
 ## [0.6.66] - 2026-12-23
 
 ### Added

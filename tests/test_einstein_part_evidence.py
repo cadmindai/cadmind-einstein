@@ -34,7 +34,9 @@ from cadmind_einstein.platform import PlatformError
 from cadmind_einstein.review import BundleError, read_bundle
 from cadmind_einstein.scoring import HOUR_MS, WINDOW_H
 from cadmind_einstein.votes import (
+    FINDING_CHARS,
     FINDING_TRIES,
+    VOTE_LINES_MAX,
     VOTE_OUT_TRIES,
     main_failure,
     part_votes,
@@ -249,13 +251,19 @@ class TestTheVoteIsSentToThePlatform(_VoteRig):
         ((job, v),) = self.p.votes
         self.assertEqual(job, "j1")
         self.assertEqual(
-            v,
+            {k: x for k, x in v.items() if k != "lines"},
             {
                 "score": 2,
                 "value": jm.V_MAP[2],
                 "count": 1,
                 "judge_version": self.reviewer.judge_cfg.version,
             },
+        )
+        # the deciding sample's lines ride along, each with its verdict
+        self.assertEqual(v["lines"], vote_out(self.reviewer.votes_of("j1")[0])["lines"])
+        self.assertTrue(
+            v["lines"]
+            and all(set(u) == {"id", "line", "main", "quote", "verdict"} for u in v["lines"])
         )
         self.assertIs(type(v["score"]), int)
         self.assertIs(type(v["count"]), int)
@@ -318,6 +326,51 @@ class TestTheVoteIsSentToThePlatform(_VoteRig):
         )
         low = vote_out({"value": 0.3, "samples": [{"score": 3}, {"score": 1}, {"score": 1}]}, 2)
         self.assertEqual(low, {"score": 1, "value": 0.3, "count": 2})
+
+    def test_every_vote_carries_its_deciding_samples_lines(self) -> None:
+        def sample(score: int, n: int, verdict: str) -> dict:
+            return {
+                "score": score,
+                "derived": {
+                    "useless_if": [
+                        {
+                            "id": f"U{i}",
+                            "line": f"line {i} " + "x" * 400,
+                            "quote": "q" * 400 if i == n else "",
+                            "main": i in (3, n),
+                        }
+                        for i in range(1, n + 1)
+                    ]
+                },
+                "lines": [
+                    {"id": f"U{i}", "verdict": verdict if i == 3 else "ok"} for i in range(1, n + 1)
+                ],
+            }
+
+        vote = {
+            "value": 0.65,
+            "judge_version": "cadmind-judge/1.3g",
+            "samples": [sample(3, 5, "fails"), sample(2, 9, "declined"), sample(2, 5, "ok")],
+        }
+        got = vote_out(vote, 2)
+        self.assertEqual(
+            {k: v for k, v in got.items() if k != "lines"},
+            {"score": 2, "value": 0.65, "count": 2, "judge_version": "cadmind-judge/1.3g"},
+        )
+        lines = got["lines"]  # the first sample at the lower median: nine lines, two main
+        self.assertEqual(len(lines), VOTE_LINES_MAX)
+        self.assertEqual([u["id"] for u in lines], ["U3", "U9", "U1", "U2", "U4", "U5", "U6", "U7"])
+        self.assertEqual([u["main"] for u in lines], [True, True] + [False] * 6)
+        self.assertEqual(lines[0]["verdict"], "declined")
+        self.assertEqual(set(lines[0]), {"id", "line", "main", "quote", "verdict"})
+        self.assertTrue(all(len(u["line"]) <= FINDING_CHARS for u in lines))
+        self.assertEqual(len(lines[1]["quote"]), FINDING_CHARS)
+        # any score, any version: an ok vote of an older judge carries its lines too
+        ok = vote_out({"value": 1.0, "samples": [sample(3, 5, "ok")]})
+        self.assertEqual([u["verdict"] for u in ok["lines"]], ["ok"] * 5)
+        self.assertEqual(ok["lines"][0]["id"], "U3")
+        # a vote that kept its value alone has no sample, so no lines
+        self.assertNotIn("lines", vote_out({"value": 0.3}))
 
     def test_a_vote_recorded_before_is_queued_and_sent_once(self) -> None:
         self.scoring(3)
