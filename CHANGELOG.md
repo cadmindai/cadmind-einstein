@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.65] - 2026-12-23
+
 ### Added
 
 - **The gate takes a spot check's record.** Some Watt releases take a clean `watt test --spot` in place of the
