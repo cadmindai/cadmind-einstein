@@ -714,7 +714,7 @@ if" lines, each resting on a verbatim quote or none, and marks the 1-4 lines abo
 on each of its own lines (`ok`, `fails`, `cannot_tell`, with the picture and what it saw), files at most 3 one-
 sentence third-person nudges and scores 0-3 (unusable, needs rework, usable with small fixes, works as delivered).
 **The main-job cap** is in the prompt and applied mechanically: a main line that fails caps the sample at 1, a main
-line it cannot tell caps it at 2. From 1.3b, so is **Watt's refusal**: a fact sheet saying today's Watt refuses this
+line it cannot tell caps it at 2 (from 1.3g, a main line ruled `declined` caps it at 1 as `fails` does). From 1.3b, so is **Watt's refusal**: a fact sheet saying today's Watt refuses this
 version for a reason in the device (`function.today`: `deliverable` false and a `blocking.code`) caps it at 1; a change
 of Watt's guard rules, or Watt not being reachable, caps nothing. Replies are checked strictly; a malformed one is unavailable, never a score.
 
@@ -731,7 +731,8 @@ of Watt's guard rules, or Watt not being reachable, caps nothing. Replies are ch
 | `cadmind-judge/1.3d` | none | as 1.3b | as 1.3c; adds one rule: firmware, software and programs are out of scope, never a defect and never a point (the device is judged as hardware) | validators until 1.3e; still accepted |
 | `cadmind-judge/1.3e` | none | as 1.3b | as 1.3d; adds one rule: a requirement's `roles` (the design checker's reading of what an item is for) weigh as measured facts about the model as declared, and `built_for` absent means no size was assumed | validators until 1.3f; still accepted |
 | `cadmind-judge/1.3f` | none | as 1.3b | as 1.3e; adds one rule: a line about a precise fit to the client's named product is never `ok` on the fact sheet's word while the values it depends on are guessed (the fact sheet's `fit`: each size and place of a named product measured, cited, the client's or guessed) | **validators**; the miner's self-review |
-| `cadmind-judge/1.3-tools`, `1.3b-tools`, `1.3c-tools`, `1.3d-tools`, `1.3e-tools`, `1.3f-tools` | as 1.2b-tools | 1 | as 1.2b-tools, on that version's prompt | never a validator |
+| `cadmind-judge/1.3g` | none | as 1.3b | as 1.3f; turn 2 adds the designer's plan (the fact sheet's `plan`: each way the device could be useless with the feature that answers it or the reason it was declined, the unknowns of the client's world with how each is handled, the budgets Watt closed) and one line verdict, `declined` (the plan declined that failure for a reason the judge accepts): it caps nothing on a secondary line and caps a main line at 1, as `fails`; an unknown the plan handles may be credited, and a budget's numbers may rule a line on run time, load, capacity, power, mass or volume | selectable (`--judge 1.3g`); not yet the default |
+| `cadmind-judge/1.3-tools`, `1.3b-tools`, `1.3c-tools`, `1.3d-tools`, `1.3e-tools`, `1.3f-tools`, `1.3g-tools` | as 1.2b-tools | 1 | as 1.2b-tools, on that version's prompt | never a validator |
 
 The tools version reads the delivered project in a Watt workspace through an agent key. Its read-only rule is
 enforced by **our** client only (`judge_tools.ReadOnlyWatt` sends exactly four requests: write a request file under

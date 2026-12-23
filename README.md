@@ -238,7 +238,7 @@ cadmind-einstein --state-dir ~/.local/share/cadmind-einstein \
 - The validator logs whether it is **stake-dominant** (its share of active validator stake above `kappa`), and
   publishes that in every report and at `GET /v1/chain`.
 - **Quality votes** ([`docs/VALIDATOR.md`](docs/VALIDATOR.md)): `--votes` (`shadow` by default: voted and published,
-  never scored; `counted` and `live` are accepted as its names; `off`), `--judge 1.3f` (the default; `1.3e`, `1.3d`, `1.3c`, `1.3b`, `1.3` and `1.2b` are still accepted; the `-tools` judges are refused), `--judge-backend
+  never scored; `counted` and `live` are accepted as its names; `off`), `--judge 1.3f` (the default; `1.3g`, `1.3e`, `1.3d`, `1.3c`, `1.3b`, `1.3` and `1.2b` are still accepted; the `-tools` judges are refused), `--judge-backend
   openrouter|claude-cli` (`claude-cli`: a Claude subscription logged in for the service user, no key file, notional
   dollars counted toward the cap), `--review-model anthropic:<model>|openai:<model>` (a Claude model name with
   `claude-cli`) with `--review-key-file` (0600; install `cadmind-einstein[review]`), `--review-base-url` (for an

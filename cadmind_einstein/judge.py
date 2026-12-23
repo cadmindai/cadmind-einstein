@@ -42,6 +42,14 @@ judged calls :func:`judge`, so one prompt, one version and one digest control th
                     client's or guessed; its own prompt, ``judge_prompt_1.3f.md``). The
                     validators' judge and the self-review's default.
 ``1.3f-tools``      the same with the instruments.
+``1.3g``            1.3f plus the builder's plan in turn 2 (the fact sheet's ``plan``: each way the
+                    device could be useless with the feature that answers it or the reason it was
+                    declined, the unknowns of the client's world with how each is handled, the
+                    budgets Watt closed) and one more line verdict, ``declined``: the plan declined
+                    that failure for a reason the judge accepts. A ``declined`` line caps nothing,
+                    but a ``declined`` ``main`` line caps the sample at 1 exactly as ``fails``
+                    (its own prompt, ``judge_prompt_1.3g.md``). Selectable; not the default.
+``1.3g-tools``      the same with the instruments.
 ==================  ==========================================================================
 
 **Four modes**, one core; only the end of turn 2 differs:
@@ -67,7 +75,8 @@ question. The reply is checked strictly (:func:`parse_derive`, :func:`parse_look
 reply is unavailable, never a score.
 
 **The main-job cap**, in the prompt AND mechanically: a ``main`` line ruled ``fails`` caps the
-sample's score at 1; a ``cannot_tell`` on a ``main`` line caps it at 2.
+sample's score at 1; a ``cannot_tell`` on a ``main`` line caps it at 2. From 1.3g a ``main`` line
+ruled ``declined`` caps it at 1 as ``fails`` does: declining never dodges the main job.
 
 **Watt's refusal cap** (1.3b), in the prompt AND mechanically: a fact sheet saying today's Watt
 refuses
@@ -137,6 +146,10 @@ LINES_MIN, LINES_MAX = 5, 8
 STEPS_MIN, STEPS_MAX = 3, 8
 MAIN_MIN, MAIN_MAX = 1, 4
 LINE_VERDICTS = ("ok", "fails", "cannot_tell")
+DECLINED = "declined"
+"""1.3g's fourth line verdict: the builder's plan declined that failure for a reason the judge
+accepts. Not main: it neither fails nor caps. Main: it counts as ``fails``."""
+PLAN_LINE_VERDICTS = (*LINE_VERDICTS, DECLINED)
 CHECK_VERDICTS = ("upheld", "not_upheld", "unsure")
 FINAL_VERDICTS = ("gone", "still_there", "unsure")
 V_MAP = {0: 0.0, 1: 0.3, 2: 0.65, 3: 1.0}
@@ -148,9 +161,22 @@ MAIN_FAIL_CAP = 1
 MAIN_UNSURE_CAP = 2
 TODAY_REFUSED_CAP = 1
 """1.3b: a version today's Watt refuses scores at most this"""
+MAIN_DECLINED_CAP = MAIN_FAIL_CAP
+"""1.3g: a ``main`` line ruled ``declined`` caps the sample as ``fails`` does"""
 STATEMENT_MAX = 300
 WITHHELD = "[withheld: instruction-like text]"
 FACTS_WITHHELD = ("bill", "bodies")
+PLAN_KEYS = ("plan", "plan_stage")
+"""the fact-sheet keys of the builder's plan (``plan_stage`` as Watt's report names it, ``plan`` as
+:func:`plan_facts` shapes it): withheld before 1.3g"""
+PLAN_ITEMS = 16
+"""the plan's lines, unknowns and budgets the fact sheet shows, at most, each list"""
+PLAN_MUSTS = 12
+"""the tests a plan line names, at most"""
+PLAN_BUDGETS_NOTE = (
+    "Watt computed each budget from the arithmetic in need and have and refuses to deliver a "
+    "version whose budget does not close (have >= need x margin, margin 1 when none is given)"
+)
 """fact-sheet keys no version shows the model (1.2b also withholds ``assumptions``; before 1.3b,
 ``assembly``)"""
 IMAGE_KINDS = ("analytic", "world", "section")
@@ -178,6 +204,13 @@ class Version:
     parts: bool = False
     """1.3c: the fact sheet's ``subprojects`` section (each vendored part's own evidence, from the
     bundle's ``parts.json`` and the validator's own votes on the parts). Off, it is withheld."""
+    plan: bool = False
+    """1.3g: the fact sheet's ``plan`` (the builder's plan, :func:`plan_facts`) and the line
+    verdict ``declined``. Off, the plan is withheld and ``declined`` is no verdict."""
+
+    @property
+    def line_verdicts(self) -> tuple[str, ...]:
+        return PLAN_LINE_VERDICTS if self.plan else LINE_VERDICTS
 
     @property
     def label(self) -> str:
@@ -250,6 +283,10 @@ VERSIONS["1.3f"] = replace(VERSIONS["1.3e"], name="1.3f", prompt="judge_prompt_1
 VERSIONS["1.3f-tools"] = replace(
     VERSIONS["1.3e-tools"], name="1.3f-tools", prompt="judge_prompt_1.3f.md"
 )
+VERSIONS["1.3g"] = replace(VERSIONS["1.3f"], name="1.3g", prompt="judge_prompt_1.3g.md", plan=True)
+VERSIONS["1.3g-tools"] = replace(
+    VERSIONS["1.3f-tools"], name="1.3g-tools", prompt="judge_prompt_1.3g.md", plan=True
+)
 RELEASED = (
     "1.2b",
     "1.2b-tools",
@@ -265,6 +302,8 @@ RELEASED = (
     "1.3e-tools",
     "1.3f",
     "1.3f-tools",
+    "1.3g",
+    "1.3g-tools",
 )
 """The versions the subnet owner approved. Any other is for offline re-judging only: a validator
 refuses it (:func:`for_validator`) until its release adds it here."""
@@ -424,8 +463,15 @@ NUDGE = {
 LINE = {"id": "U1", "line": "...", "quote": "...", "main": True}
 
 
-def reply_schema(mode: str) -> dict[str, Any]:
-    out: dict[str, Any] = {"lines": [RULING]}
+def reply_schema(mode: str, line_verdicts: Sequence[str] = LINE_VERDICTS) -> dict[str, Any]:
+    """A mode's reply, as the prompt shows it; ``line_verdicts`` the version's (1.3g adds
+    ``declined``)."""
+    ruling = (
+        RULING
+        if tuple(line_verdicts) == LINE_VERDICTS
+        else {**RULING, "verdict": "|".join(line_verdicts)}
+    )
+    out: dict[str, Any] = {"lines": [ruling]}
     if mode in ("rate", "nudge", "final"):
         out["nudges"] = [NUDGE]
     if mode in ("rate", "final"):
@@ -631,6 +677,84 @@ def client_file_lines(manifest: Mapping[str, Any]) -> list[str]:
     return out[:CLIENT_FILES_MAX]
 
 
+def _plan_text(value: Any, cap: int = STATEMENT_MAX) -> str:
+    return " ".join(str(value or "").split())[:cap]
+
+
+def _plan_scalar(value: Any) -> Any:
+    """A budget's need, have or margin: a number as it is, anything else as capped text."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    return _plan_text(value)
+
+
+def plan_facts(raw: Any) -> dict[str, Any] | None:
+    """The builder's plan (Watt's report ``plan_stage``, from language 0.33) as the fact sheet's
+    ``plan`` (1.3g): each line with the feature and tests that answer it, or the reason it was
+    declined, or ``unanswered``; the unknowns with how each is handled; the budgets with their need,
+    have and margin, and :data:`PLAN_BUDGETS_NOTE`. Every string the builder or the platform wrote
+    is capped and each list holds at most :data:`PLAN_ITEMS` (the judge's :func:`scrub` withholds
+    instruction-like text after). Reads its own output back unchanged. None when there is no plan
+    (no lines, no unknowns, no budgets)."""
+    if not isinstance(raw, Mapping):
+        return None
+    lines = []
+    for ln in raw.get("lines") or []:
+        if not isinstance(ln, Mapping):
+            continue
+        row: dict[str, Any] = {
+            "id": _plan_text(ln.get("id"), 40),
+            "text": _plan_text(ln.get("text")),
+            "main": bool(ln.get("main")),
+        }
+        if ln.get("declined"):
+            row["declined"] = _plan_text(ln.get("declined"))
+        elif ln.get("feature"):
+            row["feature"] = _plan_text(ln.get("feature"))
+            row["must"] = [
+                _plan_text(m, 80) for m in (ln.get("must") or []) if isinstance(m, str) and m
+            ][:PLAN_MUSTS]
+        else:
+            row["unanswered"] = True
+        lines.append(row)
+    unknowns = [
+        {
+            "id": _plan_text(u.get("id"), 40),
+            "what": _plan_text(u.get("what")),
+            "handled": _plan_text(u.get("handled")),
+        }
+        for u in raw.get("unknowns") or []
+        if isinstance(u, Mapping)
+    ]
+    budgets = []
+    for b in raw.get("budgets") or []:
+        if not isinstance(b, Mapping):
+            continue
+        row = {
+            "id": _plan_text(b.get("id"), 40),
+            "what": _plan_text(b.get("what")),
+            "need": _plan_scalar(b.get("need")),
+            "have": _plan_scalar(b.get("have")),
+        }
+        if b.get("margin") not in (None, ""):
+            row["margin"] = _plan_scalar(b.get("margin"))
+        budgets.append(row)
+    if not lines and not unknowns and not budgets:
+        return None
+    out: dict[str, Any] = {
+        "from": "platform" if raw.get("from") == "platform" else "builder",
+        "lines": lines[:PLAN_ITEMS],
+        "unknowns": unknowns[:PLAN_ITEMS],
+        "budgets": budgets[:PLAN_ITEMS],
+    }
+    if budgets:
+        out["budgets_note"] = PLAN_BUDGETS_NOTE
+    for key in ("no_unknowns", "no_budgets"):
+        if raw.get(key):
+            out[key] = _plan_text(raw.get(key))
+    return out
+
+
 def inputs_from_bundle(
     bundle: Any, *, prefix: str = "", nudges: Sequence[Mapping[str, Any]] = ()
 ) -> Inputs:
@@ -796,7 +920,9 @@ class Judge:
             parts.append(s["verdicts-check"])
         if mode == "final":
             parts.append(s["verdicts-final"])
-        parts.append(_fill(s["answer"], schema=json.dumps(reply_schema(mode))))
+        parts.append(
+            _fill(s["answer"], schema=json.dumps(reply_schema(mode, self.spec.line_verdicts)))
+        )
         return "\n\n".join(parts)
 
     def digest(self) -> str:
@@ -820,6 +946,7 @@ class Judge:
                             **({"assumptions": True} if spec.assumptions else {}),
                             **({"watt_today": True} if spec.watt_today else {}),
                             **({"parts": True} if spec.parts else {}),
+                            **({"plan": True} if spec.plan else {}),
                         },
                         "sampling": {
                             "samples": spec.samples,
@@ -829,7 +956,7 @@ class Judge:
                             "aggregate": spec.aggregate,
                         },
                         "prompt": prompt_text(self.version_name),
-                        "schemas": {m: reply_schema(m) for m in MODES},
+                        "schemas": {m: reply_schema(m, spec.line_verdicts) for m in MODES},
                         "line": LINE,
                         "constants": {
                             "max_nudges": MAX_NUDGES,
@@ -843,11 +970,23 @@ class Judge:
                                 "main_fails": MAIN_FAIL_CAP,
                                 "main_unsure": MAIN_UNSURE_CAP,
                                 **({"today_refused": TODAY_REFUSED_CAP} if spec.watt_today else {}),
+                                **({"main_declined": MAIN_DECLINED_CAP} if spec.plan else {}),
                             },
                             "v_map": V_MAP,
                             "noisy_spread": NOISY_SPREAD,
                             "image_kinds": IMAGE_KINDS,
                             "statement_max": STATEMENT_MAX,
+                            **(
+                                {
+                                    "plan": {
+                                        "items": PLAN_ITEMS,
+                                        "musts": PLAN_MUSTS,
+                                        "budgets_note": PLAN_BUDGETS_NOTE,
+                                    }
+                                }
+                                if spec.plan
+                                else {}
+                            ),
                         },
                         "injection": [INJECTION_PATTERNS, NUDGE_INJECTION_PATTERNS],
                         "tools": tools,
@@ -895,8 +1034,14 @@ class Judge:
                 + (() if self.spec.assumptions else ("assumptions",))
                 + (() if self.spec.watt_today else ("assembly",))
                 + (() if self.spec.parts else ("subprojects",))
+                + PLAN_KEYS
             )
             full = {k: v for k, v in inp.facts.items() if k not in withheld}
+            if self.spec.plan:
+                # 1.3g: the builder's plan, shaped and capped here whoever wrote the fact sheet
+                plan = plan_facts(inp.facts.get("plan") or inp.facts.get("plan_stage"))
+                if plan is not None:
+                    full["plan"] = plan
             data["facts"] = scrub(full)[0]
         if mode in ("check", "final"):
             data["nudges"] = [
@@ -1005,7 +1150,7 @@ class Judge:
             raise Unavailable(f"lines does not rule on each of the {len(ids)} turn-1 lines")
         out: dict[str, Any] = {
             "lines": [
-                self._ruling(r, i, LINE_VERDICTS, views, "line")
+                self._ruling(r, i, self.spec.line_verdicts, views, "line")
                 for r, i in zip(lines, ids, strict=True)
             ]
         }
@@ -1038,6 +1183,11 @@ class Judge:
                 r["verdict"] == "fails" and r["id"] in main for r in out["lines"]
             ):
                 out["capped_from"], s = s, MAIN_FAIL_CAP
+            elif s > MAIN_DECLINED_CAP and any(
+                r["verdict"] == DECLINED and r["id"] in main for r in out["lines"]
+            ):
+                # 1.3g: declining the device's main job is no way out of it
+                out["capped_from"], out["capped_by"], s = s, "main_declined", MAIN_DECLINED_CAP
             elif s > MAIN_UNSURE_CAP and any(
                 r["verdict"] == "cannot_tell" and r["id"] in main for r in out["lines"]
             ):

@@ -708,6 +708,15 @@ weight or your jobs.** Read it as feedback. How one sample of the judge scores y
 6. **Firmware and software are out of scope.** The device is judged as hardware: its parts, their wiring and
    contacts. A part that needs a program, or a program that is not written or not included, never counts against
    the device or for it. Do not write, ship or test firmware, and never record it as something the device misses.
+7. **Your plan, with judge 1.3g** (selectable now; not yet the validators' default). The judge's turn 2 also reads
+   the plan you wrote before building (Watt language 0.33 and later): each line with the feature that answers it or
+   the reason you declined it, your unknowns with how the design handles each, and your budgets, which Watt closed.
+   A line the judge would have written too may be ruled `declined` when your plan declined it for a reason it
+   accepts (out of the device's scope, physically impossible, or in conflict with something else the client asked):
+   it costs nothing on a secondary line, but a `main` line ruled `declined` caps the score at 1, as `fails` does. An
+   unknown your design really handles (adjusts over a range, checked at both ends of a sourced range, a test piece)
+   can make a fit line `ok` rather than `cannot_tell`, and a budget's numbers can settle a run-time, load, capacity,
+   power, mass or volume line, if its `need` is a realistic reading of the client's use.
 
 `V` is 0, 0.3, 0.65 or 1 for the score 0, 1, 2 or 3. A vote can hold several samples: its score is their lower
 median (`--review-samples` defaults to 1). A `cannot_tell` counts only through the cap above (on a `main` line) and

@@ -47,6 +47,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from .judge import plan_facts
+
 SIZE = 1024
 """the longest side of each picture, in pixels (as the validators' pictures)"""
 MARGIN = 16
@@ -527,7 +529,11 @@ def facts_of(
     questions_allowed: bool = True,
 ) -> dict[str, Any]:
     """The miner's approximate fact sheet: the project's requirements, world items, parts,
-    decisions, assumptions, guard and diagnostics as its own report states them."""
+    decisions, assumptions, guard and diagnostics as its own report states them, and the builder's
+    plan (``plan``, from the report's ``plan_stage`` on Watt language 0.33 or later, shaped by
+    :func:`.judge.plan_facts`; absent when the report has none). Only a judge version that reads
+    the plan (1.3g) shows it to the model; the others withhold it."""
+
     reqs: list[dict[str, Any]] = []
     for need in report.get("needs") or []:
         if not isinstance(need, Mapping):
@@ -593,12 +599,13 @@ def facts_of(
     ]
     guard = report.get("guard") if isinstance(report.get("guard"), Mapping) else {}
     mutants = (guard or {}).get("mutants")
+    plan = plan_facts(report.get("plan_stage"))
     kinds = Counter(
         f"{b.get('role') or '?'}:{b.get('kind') or '?'}"
         for b in bodies
         if isinstance(b, Mapping) and b.get("role") != "world"
     )
-    return {
+    out: dict[str, Any] = {
         "format": FACTS_FORMAT,
         "note": "the miner's own approximation of the fact sheet, from the project's files",
         "deliverable": bool(report.get("deliverable")),
@@ -637,6 +644,9 @@ def facts_of(
             )
         ),
     }
+    if plan is not None:
+        out["plan"] = plan
+    return out
 
 
 # -- the bundle ------------------------------------------------------------------------------------

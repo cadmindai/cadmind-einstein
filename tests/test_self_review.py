@@ -532,6 +532,39 @@ class TestBundle(unittest.TestCase):
         self.assertEqual(len(inp.images), 19)
         self.assertEqual(inp.photos[0].name, "client-photo-1.jpg")
 
+    def test_the_plan_is_on_the_fact_sheet_and_only_1_3g_shows_it(self) -> None:
+        from cadmind_einstein import judge as jm
+
+        plan_stage = {
+            "lines": [
+                {
+                    "id": "L1",
+                    "text": "it slips off the rail",
+                    "main": True,
+                    "feature": "a hook",
+                    "must": ["holds"],
+                },
+                {"id": "L2", "text": "it floats", "main": False, "declined": "out of scope"},
+            ],
+            "from": "builder",
+            "unknowns": [{"id": "K1", "what": "rail width", "handled": "fits 18 .. 26 mm"}],
+            "budgets": [{"id": "B1", "what": "load", "need": "5 N", "have": "40 N"}],
+        }
+        base = miner_bundle.facts_of({"deliverable": True}, None, [], [1.0, 2.0, 3.0])
+        self.assertNotIn("plan", base)
+        facts = miner_bundle.facts_of(
+            {"deliverable": True, "plan_stage": plan_stage}, None, [], [1.0, 2.0, 3.0]
+        )
+        self.assertEqual(facts["plan"], jm.plan_facts(plan_stage))
+        self.assertEqual(facts["plan"]["lines"][1]["declined"], "out of scope")
+        self.assertEqual({k: v for k, v in facts.items() if k != "plan"}, base)
+        inp = jm.Inputs(client={"brief": "A clip for a rail."}, facts=facts)
+        bare = jm.Inputs(client={"brief": "A clip for a rail."}, facts=base)
+        self.assertEqual(
+            jm.Judge("1.3f").look_turn("rate", inp), jm.Judge("1.3f").look_turn("rate", bare)
+        )
+        self.assertIn("fits 18 .. 26 mm", jm.Judge("1.3g").look_turn("rate", inp)[0]["text"])
+
     def test_an_export_without_a_view_mesh_is_refused(self) -> None:
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as z:

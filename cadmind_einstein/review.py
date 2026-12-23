@@ -35,6 +35,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from .judge import (
+    DECLINED,
     JUDGE_VERSION,
     LINE_VERDICTS,
     NOISY_SPREAD,
@@ -291,8 +292,14 @@ def legacy_v1_value(scores: Mapping[str, Any], cap: float | None) -> float:
 
 
 def _line_counts(sample: Mapping[str, Any]) -> dict[str, int]:
+    """A sample's rulings counted by verdict; ``declined`` (1.3g) only when a line has it, so an
+    older judge's counts read as they always did."""
     lines = sample.get("lines") or []
-    return {v: sum(1 for r in lines if r.get("verdict") == v) for v in LINE_VERDICTS}
+    out = {v: sum(1 for r in lines if r.get("verdict") == v) for v in LINE_VERDICTS}
+    declined = sum(1 for r in lines if r.get("verdict") == DECLINED)
+    if declined:
+        out[DECLINED] = declined
+    return out
 
 
 @dataclass
