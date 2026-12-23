@@ -150,6 +150,11 @@ class TestMainFailure(unittest.TestCase):
         self.assertIn("thin where it meets", got["nudge"])
         self.assertEqual(got["value"], 0.3)
 
+    def test_a_declined_main_line_is_a_finding_as_a_failing_one(self) -> None:
+        got = main_failure(part_vote("declined", 1))
+        assert got is not None
+        self.assertEqual((got["id"], got["quote"]), ("U1", "hold 5 kg"))
+
     def test_no_finding_when_no_main_line_fails(self) -> None:
         self.assertIsNone(main_failure(part_vote("ok", 3)))
         self.assertIsNone(main_failure(part_vote("cannot_tell", 2)))

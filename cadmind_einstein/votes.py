@@ -78,7 +78,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from .desk import job_event
-from .judge import V_MAP, VALIDATOR_VERSION, Judge, for_validator, inputs_from_bundle
+from .judge import DECLINED, V_MAP, VALIDATOR_VERSION, Judge, for_validator, inputs_from_bundle
 from .platform import PlatformError
 from .review import (
     MAX_BUNDLE_BYTES,
@@ -887,11 +887,14 @@ def main_failure(vote: Mapping[str, Any]) -> dict[str, Any] | None:
     """A vote's finding for the client: the first ``main`` useless_if line its deciding sample
     rules ``fails`` -- ``{id, line, quote, nudge, value, judge_version}``, the nudge being the
     sample's (else the vote's) nudge raised on that line or quoting the same words; None when no
-    main line fails."""
+    main line fails. From judge 1.3g a ``main`` line ruled ``declined`` is a failure here too, as
+    it caps the score: declining the main job never hides it from the client."""
     sample = deciding_sample(vote)
     if sample is None:
         return None
-    failed = next((u for u in _lines(sample) if u["main"] and u["verdict"] == "fails"), None)
+    failed = next(
+        (u for u in _lines(sample) if u["main"] and u["verdict"] in ("fails", DECLINED)), None
+    )
     if failed is None:
         return None
     nudges = [n for n in sample.get("nudges") or [] if isinstance(n, Mapping) and not n.get("void")]
