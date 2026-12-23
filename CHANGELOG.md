@@ -7,6 +7,20 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The gate takes a spot check's record.** Some Watt releases take a clean `watt test --spot` in place of the
+  mutation guard, and `watt status` says so (`guard_draw.kind` is `spot`). On such a record the validator runs its own
+  `watt test --spot`, with a draw of its own, then `watt report` for the delivery's files, and never the guard; the
+  design passes only when the record at the end is the validator's own check at the same digest. A restart takes up
+  whichever of the two runs was going. A check whose allowance ended before it settled every must is run once more
+  with the most allowance. A guard's record is gated as before, whatever the release.
+- The reference miner's prompt says what to do where Watt asks for the spot check.
+
+### Changed
+
+- The shadow spot check (`--shadow-spot`) is not run on a job whose own record was a spot check.
+
 ## [0.6.64] - 2026-12-21
 
 ### Added

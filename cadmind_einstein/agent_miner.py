@@ -388,6 +388,9 @@ version you hand over with no record), never end while your own guard runs, and 
 If it warns of thinly guarded musts, follow its one fix once: strengthen all the listed musts in \
 one pass, check them with the scoped guard it names, then run the `report` once more; that \
 report's pass stands, whatever it warns.
+If W0821 asks for `spot` (some jobs' Watt takes it in place of the guard, and refuses \
+`mutate`): no guard, scoped or whole; once the design is final, one `test` with `spot`, then a \
+plain `report`.
 Never weaken a test to pass. A change round (brief/change-*.md on a delivered project) is \
 delivered only when the whole project passes `watt status`: failures it inherits are part of the \
 job, and your time is only what `time_left` says. {questions}
@@ -1974,7 +1977,8 @@ DELIVERABLE_WHAT = {
     "check": "No passing build or test is recorded on this digest (an edit after the last run "
     "leaves none): `watt test`, then the final `report` with mutate.",
     "build": "No passing run of all its tests is recorded on this digest: `watt test`.",
-    "test": "Its guard is not recorded on this digest: the final `report` with mutate.",
+    "test": "Its guard is not recorded on this digest: the final `report` with mutate (where W0821 "
+    "asks for `spot`: `test` with `spot`, then a plain `report`).",
 }
 
 

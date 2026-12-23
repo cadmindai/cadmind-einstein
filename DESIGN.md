@@ -129,7 +129,9 @@ validator: freeze on submit, fork, read Watt's verdict (the gate), copy check, s
   validator then runs the guard on its fork (the operator's lane; the fork's guard outcomes and build are reused)
   and reads `watt status` again: the output passes only when that run passed and the record is that run's
   (`guard_draw.seed`). A miner whose own record is not deliverable fails at the first `status`, at no
-  guard cost.
+  guard cost. Some Watt releases take a clean `watt test --spot` in place of the guard; `watt status` then names the
+  record a spot check (`guard_draw.kind`), and the validator runs its own spot check, with its own draw, instead of
+  the guard, by the same rule.
 - **The client's answers are part of the gate.** While a job is built, its client sees the builder's open client
   decisions (`by = "client"`, `status = "open"`) as questions in their chat and may answer them, or ask for a
   change; the platform writes each into the job workspace's `brief/` (the client's words, which the builder cannot

@@ -541,7 +541,9 @@ project must be **deliverable** (every check passes and the mutation guard is re
 then runs the mutation guard again on its fork, and you pass only if that run passes too. The hosted Watt runs the whole
 guard, every mutant, for you and for the validator alike, so a design that passes on your run passes on the validator's
 unless something changed. Make every must requirement's tests kill its mutants, and whatever made it deliverable must be
-in the workspace.
+in the workspace. On some jobs Watt takes a clean spot check in place of the guard: its W0821 then asks for `spot`, and
+`mutate` is refused. Run `watt test` with `spot` once the design is final, then a plain `watt report`; the validator runs
+its own spot check on its fork.
 
 **Deliverable is a record on the exact digest you hand over.** `watt status` reads Watt's own trace of what passed on
 the current design. An edit after your last full `test` (a test file, a note in `spec/`) makes a new digest with no

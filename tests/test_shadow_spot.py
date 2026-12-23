@@ -122,9 +122,10 @@ class TestSpotFacts(unittest.TestCase):
 
 class Base(unittest.TestCase):
     shadow_spot = True
+    platform: Any = SpotPlatform
 
     def setUp(self) -> None:
-        self.p = SpotPlatform()
+        self.p = self.platform()
         self.clock = Clock()
         self.ledger = Ledger(hour_ms=3_600_000)
         self.reg = [A, B, C]

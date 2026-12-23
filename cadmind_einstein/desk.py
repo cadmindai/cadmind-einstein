@@ -156,7 +156,7 @@ from .scoring import (
     rating_of,
     record_of,
 )
-from .shadow import Shadow
+from .shadow import MOST_S, RUN_EXTRA_S, SPOT_ARG, SPOT_BUDGET_ARG, Shadow, musts_of, spot_budget
 from .similarity import CopyCheck, CopyPolicy, Entry, fingerprint
 from .size import run_counts
 from .store import Store
@@ -630,6 +630,23 @@ def _full_draw(status: Mapping[str, Any]) -> bool:
     )
 
 
+def _spot_draw(status: Mapping[str, Any]) -> str:
+    """The draw's name when a status's record is a spot check's (``guard_draw.kind`` is ``spot``),
+    '' for a guard's record or none. Some Watt releases take a clean ``watt test --spot`` in place
+    of the mutation guard and record it so: Watt's status says which kind it holds, and the gate
+    goes by that alone."""
+    draw = status.get("guard_draw")
+    if not isinstance(draw, Mapping) or draw.get("kind") != "spot":
+        return ""
+    return str(draw.get("seed") or "unnamed")
+
+
+GUARD_REPLACED = "the spot check replaces the mutation guard"
+"""Watt's words when a release that takes the spot check is asked for the mutation guard"""
+SPOT_RUNNING = "run"
+"""``Attempt.gate_spot`` until the validator's own spot check passed"""
+
+
 REPORT_FOUND = 3
 """how many of a failed gate run's errors its verdict quotes (what each found, shortened)"""
 
@@ -656,6 +673,11 @@ def _run_errors(data: Any) -> tuple[list[str], str]:
     more = len(errors) - len(said)
     words = "; ".join(said) + (f"; and {more} more" if more > 0 else "")
     return codes, words
+
+
+def _guard_replaced(run: Mapping[str, Any]) -> bool:
+    """Whether Watt refused the mutation guard because its release takes the spot check instead."""
+    return not run.get("ok") and GUARD_REPLACED in _run_errors(run.get("data"))[1]
 
 
 def _survivors(guard: Any) -> str:
@@ -806,6 +828,9 @@ class Attempt:
     again is checked against it: the fork's status cannot be read while the run holds the fork)"""
     gate_started_ms: int = 0
     """when ``gate_run`` started: a run taken up again keeps what is left of its budget"""
+    gate_spot: str = ""
+    """a miner's record that is a spot check: ``run`` until the validator's own spot check passed,
+    then that check's draw (the delivery's files are made next); '' for a guard's record"""
     gate_timeouts: int = 0
     """how many of the validator's guard runs on this attempt did not finish: stopped by the
     validator at their budget, by Watt at its wall clock, or at the job's compute budget (each
@@ -1465,6 +1490,10 @@ class Desk:
                 del row["priority"]
             if not row["improvement"]:
                 del row["improvement"]
+            # likewise an attempt's spot check: a release from before it reads every other job
+            for attempt in row["attempts"]:
+                if not attempt["gate_spot"]:
+                    del attempt["gate_spot"]
             yield "job", j.job, row
         for m in self.miners.values():
             row = asdict(m)
@@ -6012,8 +6041,9 @@ class Desk:
     def _shadow_after(self, job: Job, a: Attempt) -> None:
         """Once a judgement has returned: when it left a final verdict (delivered, or a worked
         attempt that did not pass) on a calibration job whose fork is kept, queue the job's
-        shadow spot check at the gate's digest. The verdict, the score and the result are saved
-        by then, and nothing here changes them; it never raises."""
+        shadow spot check at the gate's digest (not where the miner's record was a spot check). The
+        verdict, the score and the result are saved by then, and nothing here changes them; it
+        never raises."""
         if self.shadow is None:
             return
         with contextlib.suppress(Exception):
@@ -6030,6 +6060,7 @@ class Desk:
                     and a.kind in ("pass", "gate", "timeout")
                     and bool(fork)
                     and fork == a.fork
+                    and not a.gate_spot  # the gate ran the spot check itself
                 )
                 verdict = "pass" if a.kind == "pass" else "fail"
             if final:
@@ -6281,22 +6312,226 @@ class Desk:
         return most
 
     def _gate_budget(
-        self, fork: str, digest: str, jid: str = "", a: Attempt | None = None
+        self,
+        fork: str,
+        digest: str,
+        jid: str = "",
+        a: Attempt | None = None,
+        least_s: float = 0.0,
     ) -> float:
         """The budget of the validator's guard run on ``fork``: ``gate_run_s``, or
         ``GATE_RUN_SCALE`` times the miner's own guard run on this digest when that is longer
         (Watt's trace in the fork, :func:`_miner_run_s`), at most ``gate_run_max_s``. A trace
         that cannot be read gives the least budget: the miner's time is then unknown, never a
-        reason to fail."""
+        reason to fail. ``least_s``: what a spot check is given at least (its own allowance)."""
         miner_s = 0.0
         if digest:
             try:
                 miner_s = _miner_run_s(self.platform.raw(fork, GATE_TRACE), digest)
             except (PlatformError, ValueError, TypeError):
                 miner_s = 0.0
-        budget = min(self._gate_max_s(a), max(self.gate_run_s, GATE_RUN_SCALE * miner_s))
+        least = max(self.gate_run_s, least_s)
+        budget = min(self._gate_max_s(a), max(least, GATE_RUN_SCALE * miner_s))
         self._event("gate-budget", jid, fork=fork, miner_s=round(miner_s), budget_s=round(budget))
         return budget
+
+    def _gate_run(
+        self,
+        fork: str,
+        jid: str,
+        a: Attempt | None,
+        digest: str,
+        resume: str,
+        *,
+        full: bool = False,
+        spot: Mapping[str, Any] | None = None,
+        least_s: float = 0.0,
+    ) -> dict[str, Any]:
+        """One run of the gate on ``fork``, to its end, taking the run ``resume`` up again when one
+        is named: the guard and the delivery's files in ONE run (``watt report --mutate``: one
+        machine start, and the files are made from the very design it guards, 2026-10-16), the
+        files only (``full``), or ``watt test`` with the arguments ``spot``. Its budget, its stop
+        and what is raised for a run that did not end by itself: :meth:`_gate`."""
+        what = "spot check" if spot else "report run"
+        ended = "spot check" if spot else "guard run"
+        stop = threading.Event()
+        if jid:
+            with self._lock:
+                self._gate_stop[jid] = stop
+
+        def started(run_id: str) -> None:
+            if a is not None:
+                with self._mut():
+                    a.gate_run = str(run_id)
+                    a.gate_digest, a.gate_started_ms = digest, self.now_ms()
+            self._event(
+                "gate-start",
+                jid,
+                run=str(run_id),
+                fork=fork,
+                digest=digest,
+                mutate=not full and not spot,
+                **({"spot": True} if spot else {}),
+            )
+
+        budget = a.gate_budget_s if a is not None and a.gate_budget_s > 0 else 0.0
+        if budget <= 0:
+            budget = self._gate_budget(fork, digest, jid, a, least_s)
+            if a is not None:
+                with self._mut():
+                    a.gate_budget_s = budget
+        try:
+            run: dict[str, Any] | None = None
+            if resume and a is not None:
+                spent = (self.now_ms() - a.gate_started_ms) / 1000 if a.gate_started_ms else 0.0
+                left = max(1.0, budget - max(0.0, spent))
+                self._event("gate-attach", jid, run=resume, fork=fork, left_s=round(left))
+                try:
+                    run = self.platform.attach(resume, budget_s=left, stop=stop)
+                except PlatformError as e:
+                    if e.status != 404:
+                        raise
+                    # the platform no longer knows it: a run of our own, started again
+                    self._event("gate-lost", jid, run=resume)
+                    with self._mut():
+                        a.gate_run = ""
+            if run is None:
+                try:
+                    run = (
+                        self.platform.run(
+                            fork, "test", spot, budget_s=budget, on_run=started, stop=stop
+                        )
+                        if spot
+                        else self._guard_run(fork, full, started, stop, budget)
+                    )
+                except PlatformError as e:
+                    if e.code != COMPUTE_BUDGET:
+                        raise
+                    raise _GateTimeoutError(
+                        f"the job's compute budget was used up before the validator's own {what}"
+                        f" could start ({str(e)[:300]})",
+                        budget_s=budget,
+                        wall=True,
+                        limit="compute",
+                    ) from None
+        finally:
+            if jid:
+                with self._lock:
+                    self._gate_stop.pop(jid, None)
+        state, stopped = run.get("state"), str(run.get("stopped") or "")
+        if stop.is_set():
+            raise _GateRetryError("the job ended while its guard ran")
+        if state == "running":
+            # past its budget: stopped here, so it no longer holds the validator's lane
+            run_id = str(run.get("run") or "")
+            if run_id:
+                with contextlib.suppress(PlatformError):
+                    self.platform.cancel_run(run_id)
+            if a is not None:
+                with self._mut():
+                    a.gate_run = ""
+            raise _GateTimeoutError(
+                f"the validator's own {what} did not finish within {budget:g} s",
+                budget_s=budget,
+            )
+        if a is not None:
+            with self._mut():
+                a.gate_run = ""
+        self._event(
+            "gate-run",
+            jid,
+            run=str(run.get("run") or resume or ""),
+            state=str(state or ""),
+            ok=bool(run.get("ok")),
+            stopped=stopped,
+        )
+        if stopped == COMPUTE_BUDGET:
+            raise _GateTimeoutError(
+                f"the validator's own {what} was stopped: the job's compute budget was used up",
+                budget_s=budget,
+                wall=True,
+                limit="compute",
+            )
+        if stopped == "wall" or (state == "done" and run.get("limit") == "wall"):
+            ran = self._gate_ran_s(a)
+            raise _GateTimeoutError(
+                f"the validator's own {what} did not finish within "
+                + (f"{ran:g} s, " if ran else "")
+                + "Watt's wall-clock limit",
+                budget_s=budget,
+                wall=True,
+            )
+        refused = host_refusal(run)
+        if refused:
+            raise _HostBlockedError(refused)
+        if state != "done" or stopped in ("cancelled", "frozen"):
+            why = stopped or str(run.get("error") or state)
+            raise _GateRetryError(f"the validator's {ended} did not end on its own: {why[:200]}")
+        return run
+
+    def _gate_spot(
+        self,
+        fork: str,
+        jid: str,
+        a: Attempt | None,
+        digest: str,
+        verdict: Mapping[str, Any],
+        resume: str,
+        musts: int,
+    ) -> tuple[dict[str, Any] | None, str]:
+        """The validator's own ``watt test --spot`` on ``fork``, every serving feature asked for:
+        the failing verdict, or None and its draw's name, kept on the attempt. The operator's lane
+        has a secret of its own, so its draw is not the miner's. A check whose allowance ended
+        before it settled the design did not finish (:class:`_GateTimeoutError`): it is run once
+        more with the most allowance."""
+        if a is not None:
+            with self._mut():
+                a.gate_spot = SPOT_RUNNING
+        allowance = MOST_S if a is not None and a.gate_timeouts else spot_budget(musts)
+        args: dict[str, Any] = {SPOT_ARG: True}
+        if allowance:
+            args[SPOT_BUDGET_ARG] = allowance
+        least = (allowance or MOST_S) + RUN_EXTRA_S
+        run = self._gate_run(fork, jid, a, digest, resume, spot=args, least_s=least)
+        data = run.get("data") if isinstance(run.get("data"), Mapping) else {}
+        found = (data or {}).get("guard_spot")
+        found = found if isinstance(found, Mapping) else {}
+        floor = found.get("floor") if isinstance(found.get("floor"), Mapping) else {}
+        seed = str(found.get("seed") or "")
+        if (
+            run.get("ok")
+            and found.get("recorded") is True
+            and (floor or {}).get("clean") is True
+            and str(found.get("digest") or "") == digest
+            and seed
+        ):
+            if a is not None:
+                with self._mut():
+                    a.gate_spot = seed
+            return None, seed
+        codes, said = _run_errors(data)
+        if not codes and found.get("ended") == "budget":
+            budget = a.gate_budget_s if a is not None else self.gate_run_s
+            raise _GateTimeoutError(
+                "the validator's own spot check used up its allowance before it had settled "
+                "every must",
+                budget_s=budget,
+            )
+        limit = str(run.get("stopped") or run.get("limit") or "")
+        if limit:
+            error = f"the validator's own spot check stopped at its {limit} limit"
+        elif codes:
+            error = f"the validator's own spot check found errors in this design: {said}"
+        else:
+            error = "the validator's own spot check did not record this design"
+        cause = {"stage": "test", "limit": limit, **({"codes": codes[:8]} if codes else {})}
+        return {
+            **verdict,
+            "deliverable": False,
+            "stage": "test",
+            "error": error,
+            "cause": cause,
+        }, ""
 
     def _gate(self, fork: str, job: Job | None = None, a: Attempt | None = None) -> dict[str, Any]:
         """The Watt gate on the validator's fork of a frozen workspace.
@@ -6316,6 +6551,10 @@ class Desk:
            bench seeds its draw with a key the miners' lane never sees, so the mutants it builds
            are not the ones the miner's record drew). The fork's guard outcomes and build are
            reused, so only the mutants the miner's run did not build are built.
+           When the record is a spot check (`_spot_draw`; a Watt release that takes one in place
+           of the guard), the validator's own ``watt test --spot`` first (:meth:`_gate_spot`: its
+           own draw, never the guard), then ``watt report`` for the files, and step 3 checks the
+           record is that spot check.
         3. ``watt status`` again: deliverable, the same digest, and the guard record's draw is the
            one this run reports (``guard_draw.seed``). A guard run that refuses leaves the miner's
            record in place, so ``deliverable`` alone would still read the miner's draw: the run's
@@ -6354,6 +6593,8 @@ class Desk:
         full = False
         """the miner's record is a full guard (every mutant, the digest's order): the validator's
         run makes the delivery's files only, no guard of its own (owner 2026-11-14)"""
+        spot, musts = "", 0
+        """the miner's record is a spot check: ``run``, then the validator's own check's draw"""
         if resume and a is not None and a.gate_digest:
             # the miner's record said deliverable (or the miner reported a host refusal) when this
             # run was started, at this digest
@@ -6370,11 +6611,18 @@ class Desk:
                 raise _HostBlockedError(refused)
             before = _status_of(asked)
             digest = str(before.get("digest") or "")
+            musts = musts_of(before)
             verdict = {
                 "deliverable": False,
                 "stage": str(before.get("stage") or "none"),
                 "digest": digest,
             }
+            spot = _spot_draw(before)
+            if spot and not (a is not None and a.gate_spot == spot and a.gate_digest == digest):
+                spot = SPOT_RUNNING  # the miner's record, not one the validator's own check left
+            if a is not None and a.gate_spot != spot:
+                with self._mut():
+                    a.gate_spot = spot
             if not before.get("deliverable"):
                 if not claim:
                     return {**verdict, **_not_deliverable(asked, before)}
@@ -6387,109 +6635,20 @@ class Desk:
                     return failed
                 checked = True
                 full = _full_draw(before)
-        # the guard and the delivery's files in ONE run (`watt report --mutate`): one machine start,
-        # and the files are made from the very design this run guards (2026-10-16)
-        stop = threading.Event()
-        if jid:
-            with self._lock:
-                self._gate_stop[jid] = stop
-
-        def started(run_id: str) -> None:
-            if a is not None:
-                with self._mut():
-                    a.gate_run = str(run_id)
-                    a.gate_digest, a.gate_started_ms = digest, self.now_ms()
-            self._event(
-                "gate-start", jid, run=str(run_id), fork=fork, digest=digest, mutate=not full
-            )
-
-        budget = a.gate_budget_s if a is not None and a.gate_budget_s > 0 else 0.0
-        if budget <= 0:
-            budget = self._gate_budget(fork, digest, jid, a)
-            if a is not None:
-                with self._mut():
-                    a.gate_budget_s = budget
-        try:
-            run: dict[str, Any] | None = None
-            if resume and a is not None:
-                spent = (self.now_ms() - a.gate_started_ms) / 1000 if a.gate_started_ms else 0.0
-                left = max(1.0, budget - max(0.0, spent))
-                self._event("gate-attach", jid, run=resume, fork=fork, left_s=round(left))
-                try:
-                    run = self.platform.attach(resume, budget_s=left, stop=stop)
-                except PlatformError as e:
-                    if e.status != 404:
-                        raise
-                    # the platform no longer knows it: a run of our own, started again
-                    self._event("gate-lost", jid, run=resume)
-                    with self._mut():
-                        a.gate_run = ""
-            if run is None:
-                try:
-                    run = self._guard_run(fork, full, started, stop, budget)
-                except PlatformError as e:
-                    if e.code != COMPUTE_BUDGET:
-                        raise
-                    raise _GateTimeoutError(
-                        "the job's compute budget was used up before the validator's own report"
-                        f" run could start ({str(e)[:300]})",
-                        budget_s=budget,
-                        wall=True,
-                        limit="compute",
-                    ) from None
-        finally:
-            if jid:
-                with self._lock:
-                    self._gate_stop.pop(jid, None)
-        state, stopped = run.get("state"), str(run.get("stopped") or "")
-        if stop.is_set():
-            raise _GateRetryError("the job ended while its guard ran")
-        if state == "running":
-            # past its budget: stopped here, so it no longer holds the validator's lane
-            run_id = str(run.get("run") or "")
-            if run_id:
-                with contextlib.suppress(PlatformError):
-                    self.platform.cancel_run(run_id)
-            if a is not None:
-                with self._mut():
-                    a.gate_run = ""
-            raise _GateTimeoutError(
-                f"the validator's own report run did not finish within {budget:g} s",
-                budget_s=budget,
-            )
-        if a is not None:
-            with self._mut():
-                a.gate_run = ""
-        self._event(
-            "gate-run",
-            jid,
-            run=str(run.get("run") or resume or ""),
-            state=str(state or ""),
-            ok=bool(run.get("ok")),
-            stopped=stopped,
-        )
-        if stopped == COMPUTE_BUDGET:
-            raise _GateTimeoutError(
-                "the validator's own report run was stopped: the job's compute budget was used up",
-                budget_s=budget,
-                wall=True,
-                limit="compute",
-            )
-        if stopped == "wall" or (state == "done" and run.get("limit") == "wall"):
-            ran = self._gate_ran_s(a)
-            raise _GateTimeoutError(
-                "the validator's own report run did not finish within "
-                + (f"{ran:g} s, " if ran else "")
-                + "Watt's wall-clock limit",
-                budget_s=budget,
-                wall=True,
-            )
-        refused = host_refusal(run)
-        if refused:
-            raise _HostBlockedError(refused)
-        if state != "done" or stopped in ("cancelled", "frozen"):
-            why = stopped or str(run.get("error") or state)
-            raise _GateRetryError(f"the validator's guard run did not end on its own: {why[:200]}")
+        spot = a.gate_spot if a is not None and resume else spot
+        if spot == SPOT_RUNNING:
+            failed, spot = self._gate_spot(fork, jid, a, digest, verdict, resume, musts)
+            if failed is not None:
+                return failed
+            resume = ""
+        run = self._gate_run(fork, jid, a, digest, resume, full=full or bool(spot))
+        if unproven and _guard_replaced(run):
+            # nothing was recorded, so nothing said which check this release takes: the spot check
+            failed, spot = self._gate_spot(fork, jid, a, digest, verdict, "", musts)
+            if failed is not None:
+                return _not_reproduced(unproven)
+            unproven = {}
+            run = self._gate_run(fork, jid, a, digest, "", full=True)
         data = run.get("data")
         guard = (data.get("guard") if isinstance(data, dict) else None) or {}
         drawn = (guard.get("sampled") or {}).get("seed") if isinstance(guard, dict) else None
@@ -6497,13 +6656,15 @@ class Desk:
             # the files only (a full record, or a resumed run that was one): the miner's full guard
             # stands when the record still says so at this digest
             after = self._status(fork)
+            stands = _spot_draw(after) == spot if spot else _full_draw(after)
             if (
                 not after.get("deliverable")
                 or str(after.get("digest") or "") != digest
-                or not _full_draw(after)
+                or not stands
             ):
+                kind = "the validator's own spot check" if spot else "a full guard"
                 verdict["error"] = (
-                    "the guard record is not a full guard of this design "
+                    f"the guard record is not {kind} of this design "
                     f"(digest {after.get('digest')}, draw {after.get('guard_draw')})"
                 )
                 return verdict
@@ -6520,7 +6681,7 @@ class Desk:
         if not run.get("ok") or not isinstance(guard, dict) or not guard or guard.get("scope"):
             # named from what failed: the run's limit, else the errors its report found, else the
             # guard's survivors, else the guard as a whole
-            limit = stopped or str(run.get("limit") or "")
+            limit = str(run.get("stopped") or run.get("limit") or "")
             codes, found = _run_errors(data)
             survivors = _survivors(guard)
             verdict["stage"] = "test"
