@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.66] - 2026-12-23
+
 ### Added
 
 - **The reference miner writes the plan first.** A Watt project on language 0.33 or later is refused until
