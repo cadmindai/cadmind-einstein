@@ -315,6 +315,22 @@ The client's photos, when they sent \
 any (the brief names them), are in the workspace's brief/ (brief/photo-*): look at each with \
 `view_image` before you design; they are the client's evidence, as binding as their words. Work \
 fast and carefully:
+0. Where Watt asks for the plan (W0281: the project's `watt.toml` names language 0.33 or later), \
+write spec/plan.toml first, before any other file, in minutes (`watt_guide` topic `plan` has the \
+form, and W0281's own fix names it): each way the device would be useless to this client is a \
+`[line.<id>]`, the lines of brief/useless-if.toml when that file is there (answer each id, restate \
+none), else your own five or more (their words first; `main = true` on the one to four about what \
+they asked the device for). Answer each with `feature` (the part or mechanism that does it, and \
+where) and `must` (the must requirements that will test it; write those requirements now), or \
+`declined` with the reason the client will read. If you can name no feature that answers a main \
+line, the concept is wrong: change it now, not after the build. List each thing you do not know \
+of the client's world as an `[unknown.<id>]` with how the design copes (it adjusts over the range, \
+it is checked at both ends, a test piece), and each budget that must close (run time, power, mass, \
+volume, pressure or depth) as a `[budget.<id>]` with `need` and `have` as arithmetic Watt \
+computes; a budget that does not close (W0286) is answered by changing the design, never the \
+figures. Quote \
+one ask per need (W0280): a need that quotes a paragraph is refused. Run `check` until W0280 to \
+W0286 are gone, then go on; keep the plan true as the design changes.
 1. First write DESIGN-NOTES.md: how the device is made, installed, used and serviced, what can go \
 wrong at each step and the requirement/test proving it does not (walk the use the client asked for:
 \

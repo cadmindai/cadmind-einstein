@@ -80,6 +80,23 @@ class TestThePrompt(unittest.TestCase):
         self.assertIn("`Sweeps()` role", rules)
         self.assertIn("moves by hand", rules)
 
+    def test_the_plan_is_written_first_where_watt_asks_for_it(self) -> None:
+        # Watt language 0.33: a checked plan before the first build (W0281);
+        # older projects are not asked
+        rules = " ".join(am.RULES.split())
+        plan = rules.index("0. Where Watt asks for the plan (W0281")
+        self.assertLess(plan, rules.index("1. First write DESIGN-NOTES.md"))
+        for said in (
+            "write spec/plan.toml first, before any other file",
+            "brief/useless-if.toml when that file is there",
+            "`declined` with the reason the client will read",
+            "`[unknown.<id>]`",
+            "`[budget.<id>]`",
+            "never the figures",
+            "one ask per need (W0280)",
+        ):
+            self.assertIn(said, rules)
+
     def test_the_intent_brief_starts_from_the_devices_job(self) -> None:
         # owner 2026-12-17: 0.27 intent lines were on handling only,
         # and their musts narrower than the line

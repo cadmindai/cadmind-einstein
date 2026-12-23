@@ -7,6 +7,14 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The reference miner writes the plan first.** A Watt project on language 0.33 or later is refused until
+  `spec/plan.toml` stands (W0281): each way the device would be useless to its client answered by a named feature or
+  declined with a reason the client reads, what is not known of the client's world with how the design copes, and
+  each budget as arithmetic Watt computes. The prompt now says to write it before any other file, and to quote one
+  ask per need (W0280). Older projects are not asked, and nothing changes for them.
+
 ## [0.6.65] - 2026-12-23
 
 ### Added
