@@ -723,6 +723,15 @@ class AbusePolicy:
     max_disable_s: float = 30 * 86_400.0
 
 
+def _ratio_fires(pol: AbusePolicy, rejected: int, assigned: int, fleet: float) -> bool:
+    """The rejection-ratio rule on counts since a strike (``fleet``: the fleet's rate)."""
+    return (
+        rejected >= pol.rejections_min
+        and assigned > 0
+        and rejected / assigned > pol.rejection_ratio * fleet
+    )
+
+
 class Platform(Protocol):
     """What the desk uses of :class:`~.platform.OperatorClient` (the contract lives there)."""
 
@@ -1383,6 +1392,11 @@ class Desk:
         """per hotkey, the counts its last strike was taken at (each count acts once)"""
         self.disabled_log: list[dict[str, Any]] = []
         """disables since the last hourly report"""
+        self.strike_basis: dict[str, dict[str, Any]] = {}
+        """per hotkey, what its running strike's block was built on (:meth:`_strike`): the rules
+        that fired, the rejection counts they read and the other counts at the time. A void of the
+        rejections it counted lifts the block when the rules no longer fire (:meth:`_lift_voided`).
+        Any other block of the hotkey drops it, and a block with none is never lifted that way."""
         self.delivery_refusals: list[dict[str, Any]] = []
         """delivered results the platform refused on provenance, since the last hourly report"""
         self.watch_pairs: list[dict[str, Any]] = []
@@ -1529,6 +1543,7 @@ class Desk:
                 "strikes": self.strikes,
                 "abuse_seen": self.abuse_seen,
                 "disabled_log": self.disabled_log,
+                "strike_basis": self.strike_basis,
                 "delivery_refusals": self.delivery_refusals,
             },
         )
@@ -1626,6 +1641,7 @@ class Desk:
         self.strikes = dict(meta.get("strikes") or {})
         self.abuse_seen = {k: dict(v) for k, v in (meta.get("abuse_seen") or {}).items()}
         self.disabled_log = list(meta.get("disabled_log") or [])
+        self.strike_basis = {k: dict(v) for k, v in (meta.get("strike_basis") or {}).items()}
         self.delivery_refusals = list(meta.get("delivery_refusals") or [])
         launch = self.store.get("meta", "launch")
         self.launch_saved = launch is not None
@@ -1942,7 +1958,9 @@ class Desk:
         self._close_grants()
 
     def _disable(self, hotkey: str, for_s: float, reason: str) -> None:
-        """Inside a mutation."""
+        """Inside a mutation. Any block but a strike's own drops the basis a void could lift a
+        strike on (:attr:`strike_basis`; :meth:`_strike` records it after this)."""
+        self.strike_basis.pop(hotkey, None)
         m = self.miners.setdefault(hotkey, Miner(hotkey))
         until = self.now_ms() + int(for_s * 1000)
         m.blocked_until_ms = max(m.blocked_until_ms, until)
@@ -1993,28 +2011,37 @@ class Desk:
                     raise DeskError("this hotkey never passed its entry test: not readmitted", 409)
                 if not self.approved(hotkey):
                     raise DeskError("this hotkey is not approved for its key: not readmitted", 409)
-            was_until = m.blocked_until_ms
-            m.blocked_until_ms = 0
-            if strikes > 1:
-                self.strikes[hotkey] = strikes - 1
-            else:
-                self.strikes.pop(hotkey, None)
-            self.abuse_seen[hotkey] = self._abuse_counts(hotkey)
-            if readmitted:
-                m.admitted = True
-            m.admitted_when_blocked = False
+            out = self._lift(m, readmit=readmitted)
             self.log(
                 f"unblocked by the operator: {hotkey} (strike {strikes} -> "
                 f"{self.strikes.get(hotkey, 0)}{', readmitted' if readmitted else ''}): {why}"
             )
-            return {
-                "hotkey": hotkey,
-                "was_blocked_until_ms": was_until,
-                "strikes": self.strikes.get(hotkey, 0),
-                "admitted": m.admitted,
-                "readmitted": readmitted,
-                "keyed": bool(m.key_id),
-            }
+            return out
+
+    def _lift(self, m: Miner, *, readmit: bool) -> dict[str, Any]:
+        """Inside a mutation: ``m``'s block ends now, its last strike is taken back and the abuse
+        counts it has now are marked as acted on (:meth:`unblock`, :meth:`_lift_voided`);
+        ``readmit`` (checked by the caller) gives back its admission."""
+        hotkey, strikes = m.hotkey, self.strikes.get(m.hotkey, 0)
+        was_until = m.blocked_until_ms
+        m.blocked_until_ms = 0
+        if strikes > 1:
+            self.strikes[hotkey] = strikes - 1
+        else:
+            self.strikes.pop(hotkey, None)
+        self.abuse_seen[hotkey] = self._abuse_counts(hotkey)
+        self.strike_basis.pop(hotkey, None)
+        if readmit:
+            m.admitted = True
+        m.admitted_when_blocked = False
+        return {
+            "hotkey": hotkey,
+            "was_blocked_until_ms": was_until,
+            "strikes": self.strikes.get(hotkey, 0),
+            "admitted": m.admitted,
+            "readmitted": readmit,
+            "keyed": bool(m.key_id),
+        }
 
     def admit(self, hotkey: str, reason: str) -> dict[str, Any]:
         """The operator admits ``hotkey`` without (another) entry test: a miner whose test was
@@ -2077,29 +2104,49 @@ class Desk:
 
     def _abuse_reasons(self, hotkey: str, fleet: float) -> list[str]:
         """What, counted since this hotkey's last strike, crosses the policy."""
+        return self._abuse_rules(hotkey, fleet)[0]
+
+    def _abuse_rules(self, hotkey: str, fleet: float) -> tuple[list[str], dict[str, Any]]:
+        """:meth:`_abuse_reasons`, and the basis a strike on them records (:attr:`strike_basis`):
+        the rules that fired, the rejection counts since the last strike, the fleet's rejection
+        rate, and the hotkey's other counts now."""
         pol = self.abuse
         now, seen = self._abuse_counts(hotkey), self.abuse_seen.get(hotkey, {})
         d = {k: v - int(seen.get(k, 0)) for k, v in now.items()}
         why: list[str] = []
+        rules: list[str] = []
         if pol.copies and d["copies"] >= pol.copies:
             why.append(f"{d['copies']} copies (policy {pol.copies})")
+            rules.append("copies")
         if pol.suspensions and d["suspensions"] >= pol.suspensions:
             why.append(f"{d['suspensions']} Watt suspension(s) (policy {pol.suspensions})")
+            rules.append("suspensions")
         if pol.admission_failures and d["admission_failures"] >= pol.admission_failures:
             why.append(
                 f"{d['admission_failures']} failed admission tests "
                 f"(policy {pol.admission_failures})"
             )
+            rules.append("admission_failures")
         if pol.rejections:
             r, n, ov = d["rejected"], d["assigned"], d["overturned"]
-            if r >= pol.rejections_min and n > 0 and r / n > pol.rejection_ratio * fleet:
+            if _ratio_fires(pol, r, n, fleet):
                 why.append(
                     f"rejections: {r} of {n} assignments, over {pol.rejection_ratio}x the "
                     f"fleet's {fleet:.3f}"
                 )
+                rules.append("ratio")
             if pol.overturned and ov >= pol.overturned:
                 why.append(f"rejections: {ov} overturned (policy {pol.overturned})")
-        return why
+                rules.append("overturned")
+        basis = {
+            "rules": rules,
+            "rejected": d["rejected"],
+            "assigned": d["assigned"],
+            "overturned": d["overturned"],
+            "fleet": fleet,
+            "others": {k: now[k] for k in ("copies", "suspensions", "admission_failures")},
+        }
+        return why, basis
 
     def enforce(self) -> list[dict[str, Any]]:
         """The daemon's tick: disable every miner whose abuse counts, since its last strike,
@@ -2115,9 +2162,9 @@ class Desk:
                 | set(self.overturned)
             )
             for hk in sorted(hotkeys - self.excluded):
-                why = self._abuse_reasons(hk, fleet)
+                why, basis = self._abuse_rules(hk, fleet)
                 if why:
-                    acted.append(self._strike(hk, "; ".join(why)))
+                    acted.append(self._strike(hk, "; ".join(why), basis))
             acted += self._coldkey_strikes(fleet)
         for a in acted:
             self.log(
@@ -2128,8 +2175,10 @@ class Desk:
             self._spawn(self._close_grants)
         return acted
 
-    def _strike(self, hk: str, reason: str) -> dict[str, Any]:
-        """Inside a mutation: one strike, its block doubling the last."""
+    def _strike(self, hk: str, reason: str, basis: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Inside a mutation: one strike, its block doubling the last. ``basis``: what a strike
+        of the hotkey's own counts was built on (:meth:`_abuse_rules`), kept while its block
+        runs so a void of the rejections it counted can lift it; a coldkey's strike gives none."""
         strike = self.strikes.get(hk, 0) + 1
         for_s = min(
             self.abuse.disable_s * 2 ** (strike - 1),
@@ -2138,6 +2187,13 @@ class Desk:
         self.strikes[hk] = strike
         self.abuse_seen[hk] = self._abuse_counts(hk)
         self._disable(hk, for_s, reason)
+        if basis is not None:
+            m = self.miners[hk]
+            self.strike_basis[hk] = {
+                **basis,
+                "at_ms": self.now_ms(),
+                "until_ms": m.blocked_until_ms,
+            }
         return {"hotkey": hk, "reason": reason, "strike": strike, "for_s": for_s}
 
     def _coldkey_strikes(self, fleet: float) -> list[dict[str, Any]]:
@@ -2187,6 +2243,7 @@ class Desk:
             m.key_id = ""
             m.blocked_until_ms = max(m.blocked_until_ms, self.now_ms() + 86_400_000)
             self.suspensions[hotkey] = self.suspensions.get(hotkey, 0) + 1
+            self.strike_basis.pop(hotkey, None)  # a block of Watt's: never lifted by a void
 
     def _queue_revoke(self, hotkey: str) -> None:
         if hotkey not in self._revoke:
@@ -2666,6 +2723,7 @@ class Desk:
                 )
                 counters = {name: int(getattr(self, name).pop(hk, 0)) for name in CLEARED_COUNTERS}
                 seen = self.abuse_seen.pop(hk, None)
+                self.strike_basis.pop(hk, None)
                 days = self._clear_day_timeouts(hk, before)
                 m = self.miners.get(hk)
                 out.append(
@@ -2827,8 +2885,21 @@ class Desk:
             if job is not None and job.state == "done" and job.result.get("label") == "delivered"
             else ""
         )
+        delivered_ms = min(
+            (
+                x.ended_ms
+                for x in self.ledger.outcomes
+                if x.job == job_id and x.hotkey == deliverer and x.kind == "pass"
+            ),
+            default=0,
+        )
+        under: dict[str, list[int]] = {}  # per hotkey: [rejections, overturns] its strike counted
         for o in done:
             hk = o.hotkey
+            basis = self.strike_basis.get(hk)
+            counted = basis is not None and o.ended_ms <= int(basis.get("at_ms", 0))
+            if counted:
+                under.setdefault(hk, [0, 0])[0] += 1
             self.rejected[hk] = max(0, self.rejected.get(hk, 0) - 1)
             seen = self.abuse_seen.get(hk)
             if seen is not None and int(seen.get("rejected", 0)) > self.rejected[hk]:
@@ -2842,7 +2913,58 @@ class Desk:
                 self.overturned[hk] -= 1
                 if seen is not None and int(seen.get("overturned", 0)) > self.overturned[hk]:
                     seen["overturned"] = self.overturned[hk]
+                if counted and basis is not None and delivered_ms <= int(basis["at_ms"]):
+                    under[hk][1] += 1
+        for hk, (rejections, overturns) in sorted(under.items()):
+            self._lift_voided(hk, job_id, rejections, overturns)
         return done
+
+    def _lift_voided(self, hk: str, job_id: str, rejections: int, overturns: int) -> None:
+        """Inside a mutation, as a void takes ``rejections`` (``overturns`` of them overturned)
+        out of the counts ``hk``'s running strike was built on (:attr:`strike_basis`): the block
+        ends, as :meth:`unblock` ends it, when neither rejection rule would fire on what is left.
+        Never a block another rule, a coldkey's rule or Watt's suspension took part in, one a
+        later count would also have taken (copies, suspensions, failed entry tests since), nor a
+        hotkey no longer approved for its key."""
+        basis = self.strike_basis.get(hk)
+        if basis is None:
+            return
+        basis["rejected"] = max(0, int(basis.get("rejected", 0)) - rejections)
+        basis["overturned"] = max(0, int(basis.get("overturned", 0)) - overturns)
+        m = self.miners.get(hk)
+        now = self.now_ms()
+        if m is None or m.blocked_until_ms <= now or m.blocked_until_ms != basis.get("until_ms"):
+            return
+        if not basis.get("rules") or set(basis["rules"]) - {"ratio", "overturned"}:
+            return
+        counts = self._abuse_counts(hk)
+        others = basis.get("others") or {}
+        if any(counts[k] > int(others.get(k, 0)) for k in others):
+            return
+        if not self.approved(hk):
+            return
+        pol = self.abuse
+        r, n, ov = basis["rejected"], int(basis.get("assigned", 0)), basis["overturned"]
+        if pol.rejections and (
+            _ratio_fires(pol, r, n, float(basis.get("fleet", 0.0)))
+            or (pol.overturned and ov >= pol.overturned)
+        ):
+            return
+        strikes = self.strikes.get(hk, 0)
+        readmit = (
+            not m.admitted
+            and m.admission_ms > 0
+            and (m.admitted_when_blocked or self._passed_entry_test(hk))
+        )
+        out = self._lift(m, readmit=readmit)
+        self.log(
+            f"unblocked: {hk} (strike {strikes} -> {out['strikes']}"
+            f"{', readmitted' if readmit else ''}): the rejections its disable counted were "
+            f"voided (job {job_id})"
+        )
+        self._event(
+            "unblocked-by-void", job_id, hotkey=hk, strikes=out["strikes"], readmitted=readmit
+        )
 
     def _free_job(self, m: Miner, why: str, kind: str) -> str:
         """Inside a mutation: the job ``m`` holds ends for it without scoring anyone (``kind``,

@@ -294,6 +294,149 @@ class TestOperatorVoid(_Rig):
         self.assertEqual(self.desk.enforce(), [])
 
 
+class _VoidLiftRig(_Rig):
+    """A disable built on rejections that are then voided (2026-12: a miner rightly declined
+    jobs of an account later found abusive, other owners' miners delivered them, and three
+    overturns disabled it for a day)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.desk.abuse = AbusePolicy(rejections_min=100, overturned=3)
+        for hk in self.hotkeys:
+            self.desk.miners[hk].admission_ms = 1  # each passed its entry test
+
+    def boot(self, **kw: Any) -> Desk:
+        # a restart with a hotkey still blocked: its key lookup is refused, as a miner's would be
+        real = Desk.agent_key
+
+        def tolerant(desk: Desk, hk: str, *a: Any, **k: Any) -> Any:
+            try:
+                return real(desk, hk, *a, **k)
+            except DeskError:
+                return {}
+
+        with mock.patch.object(Desk, "agent_key", tolerant):
+            return super().boot(**kw)
+
+    def overturn(self, *jobs: str, hk: str = A) -> None:
+        for j in jobs:
+            self.reject(j, hk)
+            self.deliver(j, C)
+            self.clock.t += 60
+
+    def blocked(self, hk: str = A) -> bool:
+        return self.desk.miners[hk].blocked_until_ms > self.desk.now_ms()
+
+
+class TestAVoidLiftsTheDisableItWasBuiltOn(_VoidLiftRig):
+    def test_three_overturned_then_one_voided_lifts_and_readmits(self) -> None:
+        self.overturn("j0", "j1", "j2")
+        acted = self.desk.enforce()
+        self.assertEqual([(x["hotkey"], x["strike"]) for x in acted], [(A, 1)])
+        self.assertTrue(self.blocked())
+        self.assertFalse(self.desk.miners[A].admitted)
+        self.assertEqual(self.desk.strike_basis[A]["rules"], ["overturned"])
+        self.clock.t += 60
+        self.desk.void("j0", "the account that sent it was suspended")
+        self.assertFalse(self.blocked())
+        self.assertEqual(self.desk.strikes.get(A, 0), 0)
+        self.assertTrue(self.desk.miners[A].admitted)
+        self.assertNotIn(A, self.desk.strike_basis)
+        self.assertTrue(any(x.startswith("unblocked: " + A) for x in self.logs), self.logs)
+        self.assertTrue(any("unblocked-by-void" in x for x in self.logs))
+        self.assertEqual(self.desk.enforce(), [])  # the counts left do not strike again
+        # the next strike is a first one again: a day, not two
+        self.desk.agent_key(A)  # the miner asks for its key again, as usual
+        self.overturn("k0", "k1", "k2")
+        (again,) = self.desk.enforce()
+        self.assertEqual((again["strike"], again["for_s"]), (1, 86_400.0))
+
+    def test_four_overturned_and_one_voided_stays_blocked(self) -> None:
+        self.overturn("j0", "j1", "j2", "j3")
+        self.assertEqual([x["hotkey"] for x in self.desk.enforce()], [A])
+        self.desk.void("j0", "x")
+        self.assertTrue(self.blocked())
+        self.assertEqual(self.desk.strikes.get(A), 1)
+        self.assertEqual(self.desk.strike_basis[A]["overturned"], 3)
+        self.desk.void("j1", "x")  # the second void takes it under the rule
+        self.assertFalse(self.blocked())
+
+    def test_a_disable_with_another_cause_is_not_lifted(self) -> None:
+        self.overturn("j0", "j1", "j2")
+        self.desk.copied[A] = 2  # and two copies, which alone disable
+        (acted,) = self.desk.enforce()
+        self.assertIn("copies", acted["reason"])
+        self.desk.void("j0", "x")
+        self.desk.void("j1", "x")
+        self.assertTrue(self.blocked())
+        self.assertEqual(self.desk.strikes.get(A), 1)
+
+    def test_a_later_watt_suspension_keeps_the_block(self) -> None:
+        self.overturn("j0", "j1", "j2")
+        self.desk.enforce()
+        self.desk._suspended(A)
+        self.desk.void("j0", "x")
+        self.assertTrue(self.blocked())
+
+    def test_a_void_of_a_rejection_after_the_strike_lifts_nothing(self) -> None:
+        self.overturn("j0", "j1", "j2")
+        self.desk.enforce()
+        self.clock.t += 60
+        # a rejection the strike never counted (the block took the miner's key; recorded by hand)
+        late = JobOutcome(job="late", hotkey=A, ended_ms=self.desk.now_ms(), kind="reject")
+        self.ledger.add(late)
+        self.desk.rejected[A] = self.desk.rejected.get(A, 0) + 1
+        self.desk.void("late", "x")
+        self.assertTrue(self.blocked())
+
+    def test_a_basis_survives_a_restart(self) -> None:
+        self.overturn("j0", "j1", "j2")
+        self.desk.enforce()
+        self.restart()
+        self.assertEqual(self.desk.strike_basis[A]["rules"], ["overturned"])
+        self.assertTrue(self.blocked())
+        self.desk.void("j2", "x")
+        self.assertFalse(self.blocked())
+
+    def test_state_saved_before_bases_loads_and_is_never_lifted_by_a_void(self) -> None:
+        self.overturn("j0", "j1", "j2")
+        self.desk.enforce()
+        self.desk.stop()
+        meta = self.store.get("meta", "desk")
+        meta.pop("strike_basis")
+        self.store.put("meta", "desk", meta)
+        self.store.close()
+        self.boot()
+        self.assertEqual(self.desk.strike_basis, {})
+        self.assertTrue(self.blocked())
+        self.desk.void("j0", "x")
+        self.assertTrue(self.blocked())
+        self.assertEqual(self.desk.strikes.get(A), 1)
+
+    def test_an_operator_unblock_drops_the_basis(self) -> None:
+        self.overturn("j0", "j1", "j2")
+        self.desk.enforce()
+        self.desk.unblock(A, "reviewed", readmit=True)
+        self.assertNotIn(A, self.desk.strike_basis)
+        self.assertTrue(self.desk.miners[A].admitted)
+
+
+class TestACodkeyStrikeIsNotLiftedByAVoid(_VoidLiftRig):
+    cold = {A: "owner", B: "owner", C: "owner-c"}  # noqa: RUF012
+
+    def test_a_coldkeys_strike_stays(self) -> None:
+        self.overturn("j0", "j1", hk=A)
+        self.overturn("j2", hk=B)
+        acted = self.desk.enforce()
+        self.assertEqual(sorted(x["hotkey"] for x in acted), sorted([A, B]))
+        self.assertTrue(all("by coldkey" in x["reason"] for x in acted))
+        self.assertEqual(self.desk.strike_basis, {})
+        self.desk.void("j0", "x")
+        self.desk.void("j2", "x")
+        self.assertTrue(self.blocked(A))
+        self.assertTrue(self.blocked(B))
+
+
 class TestTheRoute(_Rig):
     def test_post_operator_void_takes_the_bearer_token(self) -> None:
         self.reject("j1", A)

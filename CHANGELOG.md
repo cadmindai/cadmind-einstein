@@ -7,6 +7,17 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A void lifts the disable it takes the reasons of.** A miner disabled for its rejections (three overturned, or the
+  ratio rule) stayed disabled for the whole block when those rejections were then voided -- by the operator
+  (`POST /v1/operator/void`), a confirmed decline or an excluded job -- although it had declined rightly. A strike
+  of a hotkey's own rejection counts now records what it read (kept across a restart); when a void takes rejections
+  it counted and neither rule would still fire, the block ends as `unblock` ends it: the strike taken back, the
+  admission given back to a miner that had passed its entry test, and the miner keyed again when it asks as usual.
+  Logged as `unblocked: HOTKEY ...` with an `unblocked-by-void` job event. Never a block another rule, a coldkey's
+  rule, a Watt suspension or a later count took part in; a strike saved before this release is never lifted this way.
+
 ## [0.6.67] - 2026-12-23
 
 ### Changed
