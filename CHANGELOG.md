@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.68] - 2026-12-26
+
 ### Fixed
 
 - **A void lifts the disable it takes the reasons of.** A miner disabled for its rejections (three overturned, or the
